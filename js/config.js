@@ -39,6 +39,9 @@ export const PHYS = {
 
 export const PINCH = { min: 3, max: 15, def: 10 };
 export const TILT_MAX = 15; // ドル箱の傾きの上限（度）
+// ふちより上の山の傾き（tan）。ふちからの高さ h のメダルは、壁から h / HEAP_SLOPE 以上内側にないと
+// 支えがなく外へすべり落ちる（約 37°）
+export const HEAP_SLOPE = 0.75;
 
 export const COUNTER_POS = { x: 40, z: -2 };
 

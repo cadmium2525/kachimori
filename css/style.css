@@ -24,10 +24,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 #hud { position: absolute; left: 0; right: 0; top: 0; padding: calc(10px + var(--safe-t)) 12px 0; pointer-events: none; display: flex; align-items: flex-start; gap: 8px; }
 .hud-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .hud-count { background: linear-gradient(180deg, rgba(0,0,0,0.65), rgba(0,0,0,0.45)); border: 1px solid rgba(255, 210, 80, 0.35); border-radius: 12px; padding: 4px 12px 6px; display: flex; align-items: baseline; gap: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
-.hud-count .lbl { font-size: 12px; color: var(--dim); }
+.hud-count .lbl { font-size: 12px; color: var(--dim); white-space: nowrap; }
 #count { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; color: #ffe27a; text-shadow: 0 0 12px rgba(255, 200, 40, 0.5); letter-spacing: 0.02em; }
 .hud-count .unit { font-size: 14px; color: #ffe27a; }
-.hud-sub { display: flex; gap: 10px; font-size: 12px; color: var(--dim); background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 99px; }
+.hud-sub { display: flex; gap: 10px; font-size: 12px; color: var(--dim); background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 99px; white-space: nowrap; }
 .hud-sub b { color: var(--text); font-variant-numeric: tabular-nums; }
 .hud-btns { margin-left: auto; display: flex; gap: 8px; pointer-events: auto; }
 .round { width: 42px; height: 42px; border-radius: 50%; background: rgba(0,0,0,0.5); border: 1px solid var(--line); display: grid; place-items: center; }
@@ -80,12 +80,19 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 /* 横向きのスマホ（高さが低い） */
 @media (max-height: 500px) and (min-aspect-ratio: 5/4) {
   #app { flex-direction: row; }
-  #panel { width: 280px; border-top: 0; border-left: 1px solid var(--line); grid-template-columns: 1fr 1fr; align-content: start; padding: 6px 10px; gap: 2px 10px; overflow-y: auto; }
+  #panel { width: clamp(230px, 40vw, 300px); border-top: 0; border-left: 1px solid var(--line); grid-template-columns: 1fr 1fr; align-content: start; padding: calc(6px + var(--safe-t)) 10px 6px; gap: 2px 10px; overflow-y: auto; }
   .ctrl.wide, .actions { grid-column: span 2; }
-  .chips button { padding: 3px 0; }
+  .ctrl-head { font-size: 11px; white-space: nowrap; }
+  .ctrl-head span { overflow: hidden; text-overflow: ellipsis; }
+  .chips button { padding: 3px 0; font-size: 11px; }
   input[type=range] { height: 26px; }
-  #dropBtn { min-height: 44px; }
-  .stepper button { min-height: 40px; }
+  .actions { flex-wrap: wrap; gap: 6px; }
+  .stepper { flex: 1; justify-content: space-between; }
+  .stepper button { min-height: 38px; width: 34px; }
+  #tontonBtn { flex: 1; min-height: 38px; padding: 0 8px; white-space: nowrap; }
+  #dropBtn { flex-basis: 100%; min-height: 42px; font-size: 20px; }
+  #count { font-size: 24px; }
+  .hud-sub { gap: 8px; font-size: 11px; }
 }
 /* 縦長で背の低いスマホ */
 @media (max-aspect-ratio: 5/4) and (max-height: 700px) {
@@ -146,5 +153,6 @@ body.touch .keys .pc, body:not(.touch) .keys .sp { display: none; }
   .result-box { max-width: 900px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto auto 1fr; column-gap: 28px; align-items: center; }
   .result-box > * { grid-column: 1; }
   #scoreImg { grid-column: 2; grid-row: 1 / span 6; max-height: calc(100dvh - 40px); margin: 0; }
+  .result-new { justify-self: start; transform-origin: left center; }
   .result-btns { align-self: start; }
 }

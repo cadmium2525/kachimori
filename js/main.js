@@ -260,6 +260,7 @@ window.addEventListener('keydown', (e) => {
 
 /* ================= 画面の切り替え ================= */
 let hintTimer = 0;
+let unsafeHintAt = -1e9;
 function showHint(text, ms = 3500) {
   ui.hint.textContent = text;
   ui.hint.style.opacity = 1;
@@ -462,6 +463,11 @@ function frame(now) {
     smoothHover += (game.hoverLocalY - smoothHover) * Math.min(1, dt * 4);
     if (sp) startSpill(sp);
     ui.dropBtn.disabled = game.held.lift > 2.5;
+    // ふちより上で、山のすそからはみ出す所を狙っているとき（つまんだメダルが赤くなる）
+    if (game.held.unsafe && performance.now() - unsafeHintAt > 20000) {
+      unsafeHintAt = performance.now();
+      showHint('赤いメダルは山からはみ出して、すべり落ちます。もっと内側へ', 4000);
+    }
   } else if (state === 'spill') {
     spillT += dt;
     if (spillT > 1.3) game.slowmo = 1;

@@ -1,15 +1,22 @@
 import * as THREE from 'three';
-import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile } from './config.js';
+import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE } from './config.js';
 import { audio } from './audio.js';
 import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
 import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
 
+// すき間探しで試すずらし方（ころの向き, 横）[cm]
+const GAP_PROBES = [
+  [0.3, 0], [-0.3, 0], [0.6, 0], [-0.6, 0], [0.9, 0], [-0.9, 0], [1.2, 0], [-1.2, 0],
+  [0, 0.45], [0, -0.45], [0, 0.9], [0, -0.9],
+  [0.6, 0.45], [-0.6, 0.45], [0.6, -0.45], [-0.6, -0.45],
+];
 const D2R = Math.PI / 180;
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3(1, 1, 1);
 const _v = new THREE.Vector3();
+const _d = new THREE.Vector3();
 const _c = new THREE.Color();
 
 /**
@@ -208,9 +215,10 @@ export class Game {
     if (this.coins) {
       for (const c of this.coins) {
         if (c.body) this.world.removeRigidBody(c.body);
-        else if (c.collider) this.world.removeCollider(c.collider, false);
       }
     }
+    for (const ch of this.chunks || []) this.world.removeRigidBody(ch.body);
+    this.chunks = [];
     if (this.boxBody.bodyType() !== this.R.RigidBodyType.Fixed) this.boxBody.setBodyType(this.R.RigidBodyType.Fixed, true);
     this.boxBody.setTranslation({ x: 0, y: 0, z: 0 }, true);
     this.boxBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
@@ -273,6 +281,26 @@ export class Game {
     this.tiltTarget.z = THREE.MathUtils.clamp(z, -TILT_MAX, TILT_MAX);
   }
 
+  /** ドル箱と、固定したメダルの入れ物（いっしょに動く） */
+  boxBodies() {
+    return [this.boxBody, ...this.chunks.map((c) => c.body)];
+  }
+
+  /**
+   * 固定したメダルをくっつける剛体。1 つの剛体にコライダーが何千もあると、くっつけるたびに
+   * 全部の位置が更新されて重くなるので、200 枚ずつの入れ物に分ける（箱と同じ姿勢で、いっしょに動く）。
+   */
+  chunkFor() {
+    let ch = this.chunks.find((c) => c.n < 200);
+    if (!ch) {
+      const R = this.R;
+      const body = this.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(this.boxPos.x, this.boxPos.y, this.boxPos.z).setRotation(this.boxQuat));
+      ch = { body, n: 0 };
+      this.chunks.push(ch);
+    }
+    return ch;
+  }
+
   stepTilt(dt) {
     const rate = 18 * dt;
     const dx = this.tiltTarget.x - this.tilt.x, dz = this.tiltTarget.z - this.tilt.z;
@@ -280,20 +308,25 @@ export class Game {
     if (Math.abs(dx) > 1e-4 || Math.abs(dz) > 1e-4) {
       this.tilt.x += THREE.MathUtils.clamp(dx, -rate, rate);
       this.tilt.z += THREE.MathUtils.clamp(dz, -rate, rate);
+      const bodies = this.boxBodies();
       if (this.boxBody.bodyType() !== R.RigidBodyType.KinematicPositionBased) {
-        this.boxBody.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+        for (const b of bodies) b.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
         for (const c of this.dyn) c.body.wakeUp();
       }
       this.updateBoxPose();
-      this.boxBody.setNextKinematicTranslation(this.boxPos);
-      this.boxBody.setNextKinematicRotation(this.boxQuat);
+      for (const b of bodies) {
+        b.setNextKinematicTranslation(this.boxPos);
+        b.setNextKinematicRotation(this.boxQuat);
+      }
       this.boxMoving = 0.25;
     } else if (this.boxMoving > 0) {
       this.boxMoving -= dt;
       if (this.boxMoving <= 0 && this.boxBody.bodyType() !== R.RigidBodyType.Fixed) {
-        this.boxBody.setBodyType(R.RigidBodyType.Fixed, true);
-        this.boxBody.setTranslation(this.boxPos, true);
-        this.boxBody.setRotation(this.boxQuat, true);
+        for (const b of this.boxBodies()) {
+          b.setBodyType(R.RigidBodyType.Fixed, true);
+          b.setTranslation(this.boxPos, true);
+          b.setRotation(this.boxQuat, true);
+        }
         for (const c of this.dyn) c.body.wakeUp();
       }
     }
@@ -327,6 +360,48 @@ export class Game {
     const lx = hl - ex - 0.1, lz = hw - ez - 0.1;
     h.ax = THREE.MathUtils.clamp(h.ax, -lx, lx);
     h.az = THREE.MathUtils.clamp(h.az, -lz, lz);
+    this.aimLimit = { lx, lz };
+  }
+
+  /**
+   * 狙った所のすぐ近く（ころの向きに ±1.2cm、横に ±0.9cm）で、0.5cm 以上低く置ける所を探す。
+   * 狙いも箱の中身も変わっていなければ前の結果を使い回す（シェイプキャストは 1 回 0.1ms ほどかかる）。
+   */
+  findLowerSpot(start, qw, down, upB, dirH, shape, toi, dt) {
+    const h = this.held;
+    const q = this.boxQuat;
+    const key = [h.ax, h.az, h.tilt, h.yaw].map((x) => x.toFixed(2)).join() + `|${h.n}|${q.x.toFixed(3)},${q.z.toFixed(3)}|${this.coins.length}|${this.frozen.length}`;
+    const tmp = new THREE.Vector3();
+    const costAt = (off) => {
+      tmp.copy(start).add(off);
+      const hh = this.world.castShape(tmp, qw, down, shape, 0.0, 80, true);
+      const t2 = hh ? hh.time_of_impact : 80;
+      // 低いほど良いが、遠くへずらすほど損（1cm ずらすなら 0.6cm 以上低いこと）
+      return { cost: -t2 + 0.6 * off.length(), toi: t2, off };
+    };
+    const c = this._gapCache;
+    if (c && c.key === key && c.age < 0.25) {
+      c.age += dt;
+      if (!c.off) return null;
+      const r = costAt(c.off);
+      return r.cost < -toi - 0.5 ? r : null;
+    }
+    const u = dirH.length() > 0.45 ? dirH.clone().normalize() : new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const v = new THREE.Vector3().crossVectors(upB, u).normalize();
+    const lim = this.aimLimit || { lx: 0, lz: 0 };
+    const uL = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const vL = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    let best = null;
+    for (const [su, sv] of GAP_PROBES) {
+      const off = u.clone().multiplyScalar(su).addScaledVector(v, sv);
+      // 箱の内側に収まる範囲だけ
+      if (Math.abs(h.ax + off.dot(uL)) > lim.lx || Math.abs(h.az + off.dot(vL)) > lim.lz) continue;
+      const r = costAt(off);
+      if (!best || r.cost < best.cost) best = r;
+    }
+    const ok = best && best.cost < -toi - 0.5 ? best : null;
+    this._gapCache = { key, age: 0, off: ok ? ok.off : null };
+    return ok;
   }
 
   /** 真上から下ろしていき、最初に何かに当たる高さのすぐ上で止める */
@@ -349,7 +424,13 @@ export class Game {
     if (this.snap) {
       const upB = down.clone().negate();
       const axisW = new THREE.Vector3(0, 1, 0).applyQuaternion(qw);
-      const dirH = axisW.projectOnPlane(upB);
+      const dirH = axisW.clone().projectOnPlane(upB);
+      // まず、となりのころに半分乗り上げるような所なら、近くの低いすき間へずらす
+      const gap = this.findLowerSpot(start, qw, down, upB, dirH, shape, toi, dt);
+      if (gap) {
+        target.copy(start).add(gap.off).addScaledVector(down, gap.toi - 0.04);
+        h.snapped = true;
+      }
       if (dirH.length() > 0.45) {
         dirH.normalize();
         const from = target.clone().addScaledVector(upB, 0.05);
@@ -374,7 +455,13 @@ export class Game {
     const pos = target.clone().addScaledVector(down, -h.lift);
     h.worldPos = target;
     h.worldQuat = qw;
-    this.hoverLocalY = target.clone().applyMatrix4(this.boxInv).y;
+    const tl = target.clone().applyMatrix4(this.boxInv);
+    this.hoverLocalY = tl.y;
+    // 置こうとしている所が山のすそより外（崩れる）なら知らせる：両端のメダルで調べる
+    {
+      const a = new THREE.Vector3(0, 1, 0).applyQuaternion(ql).multiplyScalar(half - COIN.HT);
+      h.unsafe = this.unsupportedDir(tl.clone().add(a), _d) || this.unsupportedDir(tl.clone().sub(a), _d);
+    }
 
     // 見た目
     this.hand.position.copy(pos);
@@ -385,7 +472,9 @@ export class Game {
       const o = (i - (n - 1) / 2) * (2 * COIN.HT + COIN.GAP);
       _m.compose(_p.set(0, o, 0), _q.identity(), _s);
       this.heldMesh.setMatrixAt(i, _m);
-      this.heldMesh.setColorAt(i, _c.setScalar(0.93 + ((i * 37) % 7) * 0.01));
+      const b = 0.93 + ((i * 37) % 7) * 0.01;
+      if (h.unsafe) this.heldMesh.setColorAt(i, _c.setRGB(b, b * 0.32, b * 0.28));
+      else this.heldMesh.setColorAt(i, _c.setScalar(b));
     }
     this.heldMesh.count = n;
     this.heldMesh.instanceMatrix.needsUpdate = true;
@@ -424,6 +513,7 @@ export class Game {
     const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(h.worldQuat);
     const n = h.n;
     const thr = this.coinMass * PHYS.gravity * 1.6;
+
     for (let i = 0; i < n; i++) {
       const o = (i - (n - 1) / 2) * (2 * COIN.HT + COIN.GAP);
       const p = h.worldPos.clone().addScaledVector(axis, o);
@@ -512,7 +602,10 @@ export class Game {
     this.byHandle.delete(coin.collider.handle);
     this.world.removeRigidBody(coin.body);
     coin.body = null;
-    coin.collider = this.world.createCollider(this.coinDesc().setTranslation(p.x, p.y, p.z).setRotation(q), this.boxBody);
+    const ch = this.chunkFor();
+    coin.collider = this.world.createCollider(this.coinDesc().setTranslation(p.x, p.y, p.z).setRotation(q), ch.body);
+    coin.chunk = ch;
+    ch.n++;
     this.byHandle.set(coin.collider.handle, coin);
     coin.local = { p, q };
     this.removeDyn(coin);
@@ -523,6 +616,8 @@ export class Game {
     const R = this.R;
     this.byHandle.delete(coin.collider.handle);
     this.world.removeCollider(coin.collider, false);
+    if (coin.chunk) coin.chunk.n--;
+    coin.chunk = null;
     const p = coin.local.p.clone().applyMatrix4(this.boxMatrix);
     const q = coin.local.q.clone().premultiply(this.boxQuat);
     const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(q));
@@ -599,6 +694,19 @@ export class Game {
     return _v.x;
   }
 
+  /**
+   * 箱の座標 p のメダルが、ふちより上の山のすそより外にあるか。外なら、すべり落ちる向き（箱の座標）を out に入れて true。
+   */
+  unsupportedDir(p, out) {
+    const h = p.y - BOX.depth;
+    if (h <= 0.05) return false;
+    const ex = BOX.inL / 2 - Math.abs(p.x), ez = BOX.inW / 2 - Math.abs(p.z);
+    if (Math.min(ex, ez) >= h / HEAP_SLOPE) return false;
+    if (ex < ez) out.set(Math.sign(p.x) || 1, 0, 0);
+    else out.set(0, 0, Math.sign(p.z) || 1);
+    return true;
+  }
+
   /** 動いているメダルの見た目の更新・固定・こぼれの判定 */
   updateCoins(dt, allowFreeze = true) {
     const dyn = this.dyn;
@@ -620,6 +728,18 @@ export class Game {
       if (!c.spilled) {
         // こぼれたか（箱の座標で判定）
         _v.set(t.x, t.y, t.z).applyMatrix4(this.boxInv);
+        // ふちより上：山のすそより外にはみ出したメダルは支えがなく、外へすべり落ちる
+        const loose = this.unsupportedDir(_v, _d);
+        if (loose) {
+          if (!c.loose) c.collider.setFriction(0.08);
+          c.loose = true;
+          const k = this.coinMass * PHYS.gravity * 0.45 * dt;
+          _d.applyQuaternion(this.boxQuat);
+          body.applyImpulse({ x: _d.x * k, y: 0, z: _d.z * k }, true);
+        } else if (c.loose) {
+          c.collider.setFriction(COIN.FRICTION);
+          c.loose = false;
+        }
         const outside = Math.abs(_v.x) > B.inL / 2 + B.flangeEnd + 0.1 || Math.abs(_v.z) > B.inW / 2 + B.flange + 0.1;
         if ((outside && _v.y < B.depth - 0.2) || _v.y < -0.6) {
           c.spilled = true;
@@ -629,11 +749,13 @@ export class Game {
       }
       if (body.isSleeping() || (c.speed < 0.6 && ws < 0.6)) c.still += dt;
       else c.still = 0;
-      if (canFreeze && !c.spilled && c.age > 0.4 && (c.still > 0.45 || (c.age > 8 && c.speed < 3 && ws < 3))) toFreeze.push(c);
+      // ふちより上の山は、ゆっくりすべり出すこともあるので長めに見てから固定する
+      const need = !c.spilled && _v.y > B.depth - 0.5 ? 0.9 : 0.45;
+      if (canFreeze && !c.spilled && !c.loose && c.age > 0.4 && (c.still > need || (c.age > 8 && c.speed < 3 && ws < 3))) toFreeze.push(c);
     }
     // 動いているメダルが多すぎると重くなるので、落ち着いたものから固定する
     if (canFreeze && dyn.length - toFreeze.length > 160) {
-      const rest = dyn.filter((c) => !c.spilled && !toFreeze.includes(c) && c.age > 0.5).sort((a, b) => a.speed - b.speed);
+      const rest = dyn.filter((c) => !c.spilled && !c.loose && !toFreeze.includes(c) && c.age > 0.5).sort((a, b) => a.speed - b.speed);
       for (const c of rest.slice(0, dyn.length - toFreeze.length - 160)) if (c.speed < 4) toFreeze.push(c);
     }
     this.dynMesh.count = dyn.length;
