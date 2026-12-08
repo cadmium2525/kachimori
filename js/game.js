@@ -319,7 +319,12 @@ export class Game {
     const half = this.heldHalf();
     const ex = COIN.R * Math.sqrt(Math.max(0, 1 - a.x * a.x)) + half * Math.abs(a.x);
     const ez = COIN.R * Math.sqrt(Math.max(0, 1 - a.z * a.z)) + half * Math.abs(a.z);
-    const lx = BOX.inL / 2 - ex - 0.08, lz = BOX.inW / 2 - ez - 0.08;
+    const ey = COIN.R * Math.sqrt(Math.max(0, 1 - a.y * a.y)) + half * Math.abs(a.y);
+    // 壁は下ほど内側に入っている（テーパー）ので、メダルが下りる高さでの内寸で制限する
+    const yb = THREE.MathUtils.clamp(((this.hoverLocalY ?? 0) - ey) / BOX.depth, 0, 1);
+    const hl = BOX.botL / 2 + ((BOX.inL - BOX.botL) / 2) * yb;
+    const hw = BOX.botW / 2 + ((BOX.inW - BOX.botW) / 2) * yb;
+    const lx = hl - ex - 0.1, lz = hw - ez - 0.1;
     h.ax = THREE.MathUtils.clamp(h.ax, -lx, lx);
     h.az = THREE.MathUtils.clamp(h.az, -lz, lz);
   }

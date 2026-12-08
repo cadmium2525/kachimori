@@ -490,4 +490,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // デバッグ・テスト用
-window.__km = { game, get state() { return state; }, drop, setTilt, setYaw, setN, setBoxTilt, beginEnding, startGame, cam, audio };
+window.__km = { game, get state() { return state; }, get ending() { return ending; }, drop, setTilt, setYaw, setN, setBoxTilt, beginEnding, startGame, cam, audio };
