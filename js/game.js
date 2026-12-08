@@ -1,0 +1,692 @@
+import * as THREE from 'three';
+import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile } from './config.js';
+import { audio } from './audio.js';
+import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
+import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
+
+const D2R = Math.PI / 180;
+const _m = new THREE.Matrix4();
+const _p = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _s = new THREE.Vector3(1, 1, 1);
+const _v = new THREE.Vector3();
+const _c = new THREE.Color();
+
+/**
+ * ゲームの世界：描画（three.js）と物理（Rapier）。
+ * ドル箱は「固定」の剛体で、傾けている間だけ「キネマティック」にして動かす。
+ * 落ち着いたメダルはドル箱の剛体にくっつけて固定にする（数千枚でも軽く動かすため）。
+ */
+export class Game {
+  constructor(RAPIER, canvas) {
+    this.R = RAPIER;
+    this.canvas = canvas;
+    this.quality = isMobile ? 'low' : 'high';
+    this.boxColor = localStorage.getItem('km_boxcolor') || 'red';
+    this.snap = localStorage.getItem('km_snap') !== '0';
+    this.initRender();
+    this.initScene();
+    this.initPhysics();
+    this.reset();
+  }
+
+  /* ================= 描画 ================= */
+  initRender() {
+    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer = r;
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 400);
+  }
+
+  initScene() {
+    const scene = new THREE.Scene();
+    this.scene = scene;
+    scene.background = makeBackgroundTexture();
+    scene.environment = makeHallEnvironment(this.renderer);
+    scene.environmentIntensity = 1.0;
+
+    const hemi = new THREE.HemisphereLight(0xfff2e0, 0x201820, 0.35);
+    scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfff4e6, 2.4);
+    sun.position.set(-14, 46, 22);
+    sun.castShadow = true;
+    const sm = isMobile ? 1024 : 2048;
+    sun.shadow.mapSize.set(sm, sm);
+    const sc = sun.shadow.camera;
+    sc.left = -26; sc.right = 26; sc.top = 22; sc.bottom = -22; sc.near = 5; sc.far = 110;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.035;
+    sun.shadow.radius = 3;
+    scene.add(sun);
+    scene.add(sun.target);
+    this.sun = sun;
+    const rim = new THREE.DirectionalLight(0xb0c8ff, 0.6);
+    rim.position.set(20, 18, -30);
+    scene.add(rim);
+
+    // テーブル
+    const tt = makeTableTexture();
+    const table = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshStandardMaterial({ map: tt, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.5 }));
+    table.rotation.x = -Math.PI / 2;
+    table.position.y = TABLE_Y;
+    table.receiveShadow = true;
+    scene.add(table);
+
+    // メダル
+    this.coinGeo = makeCoinGeometry(isMobile ? 26 : 40);
+    this.coinMats = makeCoinMaterials(isMobile ? 512 : 1024);
+
+    // ドル箱
+    this.boxGroup = new THREE.Group();
+    scene.add(this.boxGroup);
+    this.boxMesh = makeBoxMesh(this.boxColor);
+    this.boxGroup.add(this.boxMesh);
+
+    // 固定されたメダル（箱と一緒に動く）と、動いているメダル
+    this.frozenCap = 3000;
+    this.frozenMesh = this.makeInstanced(this.frozenCap);
+    this.boxGroup.add(this.frozenMesh);
+    this.dynMesh = this.makeInstanced(800);
+    scene.add(this.dynMesh);
+    this.flyMesh = this.makeInstanced(400);
+    scene.add(this.flyMesh);
+
+    // つまんだメダルと指
+    this.hand = new THREE.Group();
+    scene.add(this.hand);
+    this.heldMesh = this.makeInstanced(16);
+    this.hand.add(this.heldMesh);
+    const f = makeFingers();
+    this.fingers = f.fingers;
+    this.fingerGroup = f.group;
+    scene.add(f.group);
+    this.hand.visible = false;
+    f.group.visible = false;
+
+    // 補給の山（無限に補給される飾り）
+    this.heap = makeSupplyHeap(this.coinGeo, this.coinMats, isMobile ? 160 : 260);
+    this.heap.position.set(-27, 0, -10);
+    scene.add(this.heap);
+
+    // 計数機
+    this.counter = makeCounter();
+    scene.add(this.counter.group);
+  }
+
+  makeInstanced(cap) {
+    const m = new THREE.InstancedMesh(this.coinGeo, this.coinMats, cap);
+    m.count = 0;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.setColorAt(0, new THREE.Color(1, 1, 1));
+    return m;
+  }
+
+  setBoxColor(key) {
+    this.boxColor = key;
+    localStorage.setItem('km_boxcolor', key);
+    this.boxGroup.remove(this.boxMesh);
+    this.boxMesh.geometry.dispose();
+    this.boxMesh = makeBoxMesh(key);
+    this.boxGroup.add(this.boxMesh);
+  }
+
+  resize(w, h) {
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.viewW = w;
+    this.viewH = h;
+  }
+
+  /* ================= 物理 ================= */
+  initPhysics() {
+    const R = this.R;
+    const world = new R.World({ x: 0, y: -PHYS.gravity, z: 0 });
+    world.lengthUnit = PHYS.lengthUnit;
+    world.timestep = PHYS.dt;
+    this.world = world;
+    this.eq = new R.EventQueue(true);
+
+    const table = world.createRigidBody(R.RigidBodyDesc.fixed());
+    this.tableCol = world.createCollider(R.ColliderDesc.cuboid(300, 1, 300).setTranslation(0, TABLE_Y - 1, 0).setFriction(0.5), table);
+
+    this.boxBody = world.createRigidBody(R.RigidBodyDesc.fixed());
+    this.boxHandles = new Set();
+    this.buildBoxColliders();
+    this.coinMass = COIN.DENSITY * Math.PI * COIN.R * COIN.R * COIN.HT * 2;
+  }
+
+  buildBoxColliders() {
+    const R = this.R, B = BOX, w = this.world, body = this.boxBody;
+    const add = (desc) => { const c = w.createCollider(desc.setFriction(B.friction).setRestitution(0.05), body); this.boxHandles.add(c.handle); };
+    const quat = (ax, ay, az, a) => { const s = Math.sin(a / 2); return { x: ax * s, y: ay * s, z: az * s, w: Math.cos(a / 2) }; };
+    // 底
+    add(R.ColliderDesc.cuboid(B.botL / 2 + B.wall + 0.5, B.floor / 2, B.botW / 2 + B.wall + 0.5).setTranslation(0, -B.floor / 2, 0));
+    // 長さ方向の端の壁（テーパー）
+    const aL = Math.atan2((B.inL - B.botL) / 2, B.depth), sL = B.depth / Math.cos(aL);
+    for (const s of [1, -1]) {
+      const mx = (s * (B.botL + B.inL)) / 4, my = B.depth / 2;
+      const nx = s * Math.cos(aL), ny = -Math.sin(aL);
+      add(R.ColliderDesc.cuboid(B.wall / 2, sL / 2, B.inW / 2 + B.wall + 0.6).setTranslation(mx + (nx * B.wall) / 2, my + (ny * B.wall) / 2, 0).setRotation(quat(0, 0, 1, -s * aL)));
+    }
+    const aW = Math.atan2((B.inW - B.botW) / 2, B.depth), sW = B.depth / Math.cos(aW);
+    for (const s of [1, -1]) {
+      const mz = (s * (B.botW + B.inW)) / 4, my = B.depth / 2;
+      const nz = s * Math.cos(aW), ny = -Math.sin(aW);
+      add(R.ColliderDesc.cuboid(B.inL / 2 + B.wall + 0.6, sW / 2, B.wall / 2).setTranslation(0, my + (ny * B.wall) / 2, mz + (nz * B.wall) / 2).setRotation(quat(1, 0, 0, s * aW)));
+    }
+    // 四隅の丸み（面取り）
+    const r = B.cornerR;
+    for (const sx of [1, -1]) for (const sz of [1, -1]) {
+      const hx = (sx * (B.botL + B.inL)) / 4, hz = (sz * (B.botW + B.inW)) / 4;
+      const cx = hx - sx * r, cz = hz - sz * r;
+      const mx = cx + (sx * r) / Math.SQRT2, mz = cz + (sz * r) / Math.SQRT2;
+      add(R.ColliderDesc.cuboid(0.5, B.depth / 2, 0.5).setTranslation(mx + (sx * 0.5) / Math.SQRT2, B.depth / 2, mz + (sz * 0.5) / Math.SQRT2).setRotation(quat(0, 1, 0, Math.PI / 4)));
+    }
+    // 上端のつば
+    for (const s of [1, -1]) {
+      add(R.ColliderDesc.cuboid(B.flangeEnd / 2, B.flangeT / 2, B.inW / 2 + B.flange).setTranslation(s * (B.inL / 2 + B.flangeEnd / 2), B.depth - B.flangeT / 2, 0));
+      add(R.ColliderDesc.cuboid(B.inL / 2, B.flangeT / 2, B.flange / 2).setTranslation(0, B.depth - B.flangeT / 2, s * (B.inW / 2 + B.flange / 2)));
+    }
+  }
+
+  coinDesc() {
+    return this.R.ColliderDesc.cylinder(COIN.HT, COIN.R).setDensity(COIN.DENSITY).setFriction(COIN.FRICTION).setRestitution(COIN.RESTITUTION);
+  }
+
+  /* ================= 状態のリセット ================= */
+  reset() {
+    // 物理のメダルを全部消す
+    if (this.coins) {
+      for (const c of this.coins) {
+        if (c.body) this.world.removeRigidBody(c.body);
+        else if (c.collider) this.world.removeCollider(c.collider, false);
+      }
+    }
+    if (this.boxBody.bodyType() !== this.R.RigidBodyType.Fixed) this.boxBody.setBodyType(this.R.RigidBodyType.Fixed, true);
+    this.boxBody.setTranslation({ x: 0, y: 0, z: 0 }, true);
+    this.boxBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    this.coins = [];
+    this.dyn = [];
+    this.frozen = [];
+    this.flying = [];
+    this.byHandle = new Map();
+    this.dynMesh.count = 0;
+    this.frozenMesh.count = 0;
+    this.flyMesh.count = 0;
+    this.tilt = { x: 0, z: 0 };
+    this.tiltTarget = { x: 0, z: 0 };
+    this.boxPos = new THREE.Vector3();
+    this.boxQuat = new THREE.Quaternion();
+    this.boxMatrix = new THREE.Matrix4();
+    this.boxInv = new THREE.Matrix4();
+    this.boxQinv = new THREE.Quaternion();
+    this.boxMoving = 0;
+    this.boxBump = 0;
+    this.updateBoxPose();
+    this.boxGroup.position.set(0, 0, 0);
+    this.boxGroup.quaternion.identity();
+    this.acc = 0;
+    this.spilled = 0;
+    this.spillEvent = null;
+    this.time = 0;
+    this.pinchCount = 0;
+    this.coinsPlaced = 0;
+    this.held = { n: 10, tilt: 90, yaw: 0, ax: -BOX.inL / 2 + 3, az: 0, y: 3, visible: true, lift: 0 };
+    this.hoverLocalY = BOX.depth * 0.5;
+    this.lastSoundTime = 0;
+    this.soundBudget = 0;
+    this.counter.draw(0);
+    this.counter.receiptPivot.visible = false;
+    this.counter.receiptPivot.scale.y = 0.001;
+    this.slowmo = 1;
+  }
+
+  /* ================= ドル箱の姿勢 ================= */
+  poseFor(tx, tz, outPos, outQuat) {
+    outQuat.setFromEuler(new THREE.Euler(tx * D2R, 0, tz * D2R, 'XYZ'));
+    let minY = Infinity;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      _v.set(sx * (BOX.botL / 2 + BOX.wall), BOX.bottomY, sz * (BOX.botW / 2 + BOX.wall)).applyQuaternion(outQuat);
+      minY = Math.min(minY, _v.y);
+    }
+    outPos.set(0, TABLE_Y - minY, 0);
+  }
+
+  updateBoxPose() {
+    this.poseFor(this.tilt.x, this.tilt.z, this.boxPos, this.boxQuat);
+    this.boxMatrix.compose(this.boxPos, this.boxQuat, _s);
+    this.boxInv.copy(this.boxMatrix).invert();
+    this.boxQinv.copy(this.boxQuat).invert();
+  }
+
+  setTiltTarget(x, z) {
+    this.tiltTarget.x = THREE.MathUtils.clamp(x, -TILT_MAX, TILT_MAX);
+    this.tiltTarget.z = THREE.MathUtils.clamp(z, -TILT_MAX, TILT_MAX);
+  }
+
+  stepTilt(dt) {
+    const rate = 18 * dt;
+    const dx = this.tiltTarget.x - this.tilt.x, dz = this.tiltTarget.z - this.tilt.z;
+    const R = this.R;
+    if (Math.abs(dx) > 1e-4 || Math.abs(dz) > 1e-4) {
+      this.tilt.x += THREE.MathUtils.clamp(dx, -rate, rate);
+      this.tilt.z += THREE.MathUtils.clamp(dz, -rate, rate);
+      if (this.boxBody.bodyType() !== R.RigidBodyType.KinematicPositionBased) {
+        this.boxBody.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+        for (const c of this.dyn) c.body.wakeUp();
+      }
+      this.updateBoxPose();
+      this.boxBody.setNextKinematicTranslation(this.boxPos);
+      this.boxBody.setNextKinematicRotation(this.boxQuat);
+      this.boxMoving = 0.25;
+    } else if (this.boxMoving > 0) {
+      this.boxMoving -= dt;
+      if (this.boxMoving <= 0 && this.boxBody.bodyType() !== R.RigidBodyType.Fixed) {
+        this.boxBody.setBodyType(R.RigidBodyType.Fixed, true);
+        this.boxBody.setTranslation(this.boxPos, true);
+        this.boxBody.setRotation(this.boxQuat, true);
+        for (const c of this.dyn) c.body.wakeUp();
+      }
+    }
+  }
+
+  /* ================= つまんだメダル ================= */
+  heldLocalQuat(out = new THREE.Quaternion()) {
+    const h = this.held;
+    const qz = _q.setFromAxisAngle(_v.set(0, 0, 1), -h.tilt * D2R);
+    out.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h.yaw * D2R).multiply(qz);
+    return out;
+  }
+
+  heldHalf() {
+    return this.held.n * COIN.HT + ((this.held.n - 1) * COIN.GAP) / 2;
+  }
+
+  /** つまんだメダルが箱の内側に収まるように、狙う位置を制限する */
+  clampAim() {
+    const h = this.held;
+    const ql = this.heldLocalQuat();
+    const a = new THREE.Vector3(0, 1, 0).applyQuaternion(ql);
+    const half = this.heldHalf();
+    const ex = COIN.R * Math.sqrt(Math.max(0, 1 - a.x * a.x)) + half * Math.abs(a.x);
+    const ez = COIN.R * Math.sqrt(Math.max(0, 1 - a.z * a.z)) + half * Math.abs(a.z);
+    const lx = BOX.inL / 2 - ex - 0.08, lz = BOX.inW / 2 - ez - 0.08;
+    h.ax = THREE.MathUtils.clamp(h.ax, -lx, lx);
+    h.az = THREE.MathUtils.clamp(h.az, -lz, lz);
+  }
+
+  /** 真上から下ろしていき、最初に何かに当たる高さのすぐ上で止める */
+  updateHeld(dt) {
+    const h = this.held;
+    this.clampAim();
+    const R = this.R;
+    const ql = this.heldLocalQuat();
+    const qw = this.boxQuat.clone().multiply(ql);
+    const half = this.heldHalf();
+    const start = new THREE.Vector3(h.ax, BOX.depth + 22, h.az).applyMatrix4(this.boxMatrix);
+    const shape = new R.Cylinder(half + 0.01, COIN.R + 0.01);
+    // 箱の底に垂直な向きに下ろす（箱を傾けていても、狙った所の真上から）
+    const down = new THREE.Vector3(0, -1, 0).applyQuaternion(this.boxQuat);
+    const hit = this.world.castShape(start, qw, down, shape, 0.0, 80, true);
+    const toi = hit ? hit.time_of_impact : 80;
+    const target = start.clone().addScaledVector(down, toi - 0.04);
+    // ぴったり寄せ：ころ（立てた・斜めのメダル）は、近くの列や壁に横からくっつける
+    h.snapped = false;
+    if (this.snap) {
+      const upB = down.clone().negate();
+      const axisW = new THREE.Vector3(0, 1, 0).applyQuaternion(qw);
+      const dirH = axisW.projectOnPlane(upB);
+      if (dirH.length() > 0.45) {
+        dirH.normalize();
+        const from = target.clone().addScaledVector(upB, 0.05);
+        let best = null;
+        for (const sgn of [1, -1]) {
+          const d = dirH.clone().multiplyScalar(sgn);
+          const hh = this.world.castShape(from, qw, d, shape, 0, 1.1, true);
+          if (hh && hh.time_of_impact > 0.002 && (!best || hh.time_of_impact < best.toi)) best = { toi: hh.time_of_impact, d };
+        }
+        if (best) {
+          const moved = from.addScaledVector(best.d, best.toi - 0.015).addScaledVector(upB, 0.4);
+          const h2 = this.world.castShape(moved, qw, down, shape, 0, 4, true);
+          if (h2 && h2.time_of_impact > 0.001) {
+            target.copy(moved).addScaledVector(down, h2.time_of_impact - 0.04);
+            h.snapped = true;
+          }
+        }
+      }
+    }
+    // 指で持ち上げている高さ（置いた直後は上から降りてくる）
+    h.lift = Math.max(0, h.lift - dt * 28);
+    const pos = target.clone().addScaledVector(down, -h.lift);
+    h.worldPos = target;
+    h.worldQuat = qw;
+    this.hoverLocalY = target.clone().applyMatrix4(this.boxInv).y;
+
+    // 見た目
+    this.hand.position.copy(pos);
+    this.hand.quaternion.copy(qw);
+    this.hand.visible = h.visible;
+    const n = h.n;
+    for (let i = 0; i < n; i++) {
+      const o = (i - (n - 1) / 2) * (2 * COIN.HT + COIN.GAP);
+      _m.compose(_p.set(0, o, 0), _q.identity(), _s);
+      this.heldMesh.setMatrixAt(i, _m);
+      this.heldMesh.setColorAt(i, _c.setScalar(0.93 + ((i * 37) % 7) * 0.01));
+    }
+    this.heldMesh.count = n;
+    this.heldMesh.instanceMatrix.needsUpdate = true;
+    if (this.heldMesh.instanceColor) this.heldMesh.instanceColor.needsUpdate = true;
+    // 指：ころ（棒状）なら両端の面を、平らな山なら左右の縁をつまむ
+    const axisW = new THREE.Vector3(0, 1, 0).applyQuaternion(qw);
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).setY(0).normalize();
+    let grip, reach;
+    if (Math.abs(axisW.y) < 0.8) {
+      grip = axisW.clone();
+      if (grip.dot(camRight) < 0) grip.negate();
+      reach = half + 0.02;
+    } else {
+      grip = camRight.clone();
+      reach = COIN.R + 0.02;
+    }
+    const up = new THREE.Vector3(0, 1, 0);
+    this.fingerGroup.visible = h.visible;
+    this.fingers.forEach((f, k) => {
+      const s = k ? 1 : -1;
+      const g = grip.clone().multiplyScalar(s);
+      f.position.copy(pos).addScaledVector(g, reach);
+      const outH = g.clone().setY(0);
+      if (outH.lengthSq() < 1e-4) outH.copy(camRight).multiplyScalar(s);
+      outH.normalize();
+      const z = new THREE.Vector3().crossVectors(outH, up);
+      f.quaternion.setFromRotationMatrix(_m.makeBasis(outH, up, z));
+    });
+  }
+
+  /** つまんだメダルを放す */
+  release() {
+    const h = this.held;
+    if (!h.worldPos || h.lift > 2.5) return false;
+    const R = this.R;
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(h.worldQuat);
+    const n = h.n;
+    const thr = this.coinMass * PHYS.gravity * 1.6;
+    for (let i = 0; i < n; i++) {
+      const o = (i - (n - 1) / 2) * (2 * COIN.HT + COIN.GAP);
+      const p = h.worldPos.clone().addScaledVector(axis, o);
+      const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(h.worldQuat).setCanSleep(true));
+      const col = this.world.createCollider(this.coinDesc().setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(thr), body);
+      const tint = 0.9 + Math.random() * 0.1;
+      const coin = { body, collider: col, tint: new THREE.Color(tint, tint, tint * (0.975 + Math.random() * 0.025)), still: 0, age: 0, speed: 0, cool: 0, spilled: false, local: null, idx: -1 };
+      this.byHandle.set(col.handle, coin);
+      this.coins.push(coin);
+      this.addDyn(coin);
+    }
+    this.pinchCount++;
+    this.coinsPlaced += n;
+    // 音：ジャラッ
+    audio.play('place', { gain: 0.35 + n / 30, rate: 0.95 + Math.random() * 0.1 });
+    // 次をつまむ
+    h.lift = 7;
+    setTimeout(() => audio.play('grab', { gain: 0.45, rate: 0.95 + Math.random() * 0.1 }), 160);
+    return true;
+  }
+
+  addDyn(coin) {
+    coin.idx = this.dyn.length;
+    this.dyn.push(coin);
+    if (this.dyn.length > this.dynMesh.instanceMatrix.count) this.growMesh('dynMesh');
+    this.dynMesh.setColorAt(coin.idx, coin.tint);
+    this.dynMesh.instanceColor.needsUpdate = true;
+  }
+
+  removeDyn(coin) {
+    const last = this.dyn.pop();
+    if (last !== coin) {
+      this.dyn[coin.idx] = last;
+      last.idx = coin.idx;
+      this.dynMesh.setColorAt(last.idx, last.tint);
+      this.dynMesh.instanceColor.needsUpdate = true;
+    }
+    coin.idx = -1;
+  }
+
+  addFrozen(coin) {
+    coin.fidx = this.frozen.length;
+    this.frozen.push(coin);
+    if (this.frozen.length > this.frozenMesh.instanceMatrix.count) this.growMesh('frozenMesh');
+    _m.compose(coin.local.p, coin.local.q, _s);
+    this.frozenMesh.setMatrixAt(coin.fidx, _m);
+    this.frozenMesh.setColorAt(coin.fidx, coin.tint);
+    this.frozenMesh.count = this.frozen.length;
+    this.frozenMesh.instanceMatrix.needsUpdate = true;
+    this.frozenMesh.instanceColor.needsUpdate = true;
+  }
+
+  removeFrozen(coin) {
+    const last = this.frozen.pop();
+    if (last !== coin) {
+      this.frozen[coin.fidx] = last;
+      last.fidx = coin.fidx;
+      _m.compose(last.local.p, last.local.q, _s);
+      this.frozenMesh.setMatrixAt(last.fidx, _m);
+      this.frozenMesh.setColorAt(last.fidx, last.tint);
+      this.frozenMesh.instanceColor.needsUpdate = true;
+    }
+    coin.fidx = -1;
+    this.frozenMesh.count = this.frozen.length;
+    this.frozenMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  growMesh(key) {
+    const old = this[key];
+    const cap = old.instanceMatrix.count * 2;
+    const m = this.makeInstanced(cap);
+    m.instanceMatrix.array.set(old.instanceMatrix.array);
+    m.instanceColor.array.set(old.instanceColor.array);
+    m.count = old.count;
+    old.parent.add(m);
+    old.parent.remove(old);
+    old.dispose();
+    this[key] = m;
+  }
+
+  /** 落ち着いたメダルを箱にくっつけて固定する */
+  freeze(coin) {
+    const t = coin.body.translation(), r = coin.body.rotation();
+    const p = new THREE.Vector3(t.x, t.y, t.z).applyMatrix4(this.boxInv);
+    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w).premultiply(this.boxQinv);
+    this.byHandle.delete(coin.collider.handle);
+    this.world.removeRigidBody(coin.body);
+    coin.body = null;
+    coin.collider = this.world.createCollider(this.coinDesc().setTranslation(p.x, p.y, p.z).setRotation(q), this.boxBody);
+    this.byHandle.set(coin.collider.handle, coin);
+    coin.local = { p, q };
+    this.removeDyn(coin);
+    this.addFrozen(coin);
+  }
+
+  unfreeze(coin) {
+    const R = this.R;
+    this.byHandle.delete(coin.collider.handle);
+    this.world.removeCollider(coin.collider, false);
+    const p = coin.local.p.clone().applyMatrix4(this.boxMatrix);
+    const q = coin.local.q.clone().premultiply(this.boxQuat);
+    const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(q));
+    const col = this.world.createCollider(this.coinDesc().setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(this.coinMass * PHYS.gravity * 1.6), body);
+    coin.body = body;
+    coin.collider = col;
+    coin.still = 0;
+    coin.age = 0.3;
+    this.byHandle.set(col.handle, coin);
+    this.removeFrozen(coin);
+    this.addDyn(coin);
+  }
+
+  /** トントン：箱を軽くたたいて、上の方のメダルを落ち着かせる */
+  tonton() {
+    if (this.boxBump > 0) return;
+    this.boxBump = 0.45;
+    const k = Math.min(90, this.frozen.length);
+    const recent = this.frozen.slice(-k);
+    for (const c of recent) this.unfreeze(c);
+    for (const c of this.dyn) {
+      if (c.spilled) continue;
+      const m = this.coinMass;
+      c.body.applyImpulse({ x: (Math.random() - 0.5) * m * 4, y: m * (5 + Math.random() * 6), z: (Math.random() - 0.5) * m * 4 }, true);
+      c.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 0.6, y: 0, z: (Math.random() - 0.5) * m * 0.6 }, true);
+      c.still = 0;
+    }
+    audio.play('tonton', { gain: 0.9 });
+  }
+
+  /* ================= 1 フレーム ================= */
+  stepPhysics(dt) {
+    const t0 = performance.now();
+    this.acc += dt * this.slowmo;
+    let n = 0;
+    while (this.acc >= PHYS.dt && n < PHYS.maxSubsteps) {
+      this.stepTilt(PHYS.dt);
+      this.world.step(this.eq);
+      this.acc -= PHYS.dt;
+      n++;
+      this.handleEvents();
+    }
+    if (n === PHYS.maxSubsteps) this.acc = 0;
+    this.time += dt;
+    this.physMs = (this.physMs || 0) * 0.9 + (performance.now() - t0) * 0.1;
+    this.physSteps = n;
+  }
+
+  handleEvents() {
+    let budget = 3;
+    this.eq.drainContactForceEvents((e) => {
+      if (budget <= 0) return;
+      const a = this.byHandle.get(e.collider1()), b = this.byHandle.get(e.collider2());
+      const ca = a && a.body ? a : null, cb = b && b.body ? b : null;
+      const c = ca && cb ? (ca.speed > cb.speed ? ca : cb) : ca || cb;
+      if (!c || c.cool > 0) return;
+      const sp = Math.max(ca ? ca.speed : 0, cb ? cb.speed : 0);
+      if (sp < 2.5) return;
+      const other = c === ca ? e.collider2() : e.collider1();
+      const isBox = this.boxHandles.has(other) || other === this.tableCol.handle;
+      const g = Math.min(1, Math.pow((sp - 2) / 45, 0.75));
+      const pan = THREE.MathUtils.clamp(this.projectX(c), -0.8, 0.8);
+      if (isBox) audio.play('tock', { gain: 0.25 + g * 0.6, rate: 0.9 + Math.random() * 0.2, pan });
+      else if (sp > 22) audio.play('clink', { gain: 0.15 + g * 0.55, rate: 0.9 + Math.random() * 0.25, pan });
+      else audio.play('chak', { gain: 0.15 + g * 0.6, rate: 0.85 + Math.random() * 0.3, pan });
+      c.cool = 0.06 + Math.random() * 0.05;
+      budget--;
+    });
+  }
+
+  projectX(coin) {
+    const t = coin.body.translation();
+    _v.set(t.x, t.y, t.z).project(this.camera);
+    return _v.x;
+  }
+
+  /** 動いているメダルの見た目の更新・固定・こぼれの判定 */
+  updateCoins(dt, allowFreeze = true) {
+    const dyn = this.dyn;
+    const B = BOX;
+    let spilledNow = null;
+    const canFreeze = allowFreeze && this.boxBody.bodyType() === this.R.RigidBodyType.Fixed && this.boxBump <= 0;
+    const toFreeze = [];
+    for (let i = 0; i < dyn.length; i++) {
+      const c = dyn[i];
+      const body = c.body;
+      const t = body.translation(), r = body.rotation();
+      _m.compose(_p.set(t.x, t.y, t.z), _q.set(r.x, r.y, r.z, r.w), _s);
+      this.dynMesh.setMatrixAt(i, _m);
+      const v = body.linvel(), w = body.angvel();
+      c.speed = Math.hypot(v.x, v.y, v.z);
+      const ws = Math.hypot(w.x, w.y, w.z);
+      c.age += dt;
+      c.cool -= dt;
+      if (!c.spilled) {
+        // こぼれたか（箱の座標で判定）
+        _v.set(t.x, t.y, t.z).applyMatrix4(this.boxInv);
+        const outside = Math.abs(_v.x) > B.inL / 2 + B.flangeEnd + 0.1 || Math.abs(_v.z) > B.inW / 2 + B.flange + 0.1;
+        if ((outside && _v.y < B.depth - 0.2) || _v.y < -0.6) {
+          c.spilled = true;
+          this.spilled++;
+          spilledNow = c;
+        }
+      }
+      if (body.isSleeping() || (c.speed < 0.6 && ws < 0.6)) c.still += dt;
+      else c.still = 0;
+      if (canFreeze && !c.spilled && c.age > 0.4 && (c.still > 0.45 || (c.age > 8 && c.speed < 3 && ws < 3))) toFreeze.push(c);
+    }
+    // 動いているメダルが多すぎると重くなるので、落ち着いたものから固定する
+    if (canFreeze && dyn.length - toFreeze.length > 160) {
+      const rest = dyn.filter((c) => !c.spilled && !toFreeze.includes(c) && c.age > 0.5).sort((a, b) => a.speed - b.speed);
+      for (const c of rest.slice(0, dyn.length - toFreeze.length - 160)) if (c.speed < 4) toFreeze.push(c);
+    }
+    this.dynMesh.count = dyn.length;
+    this.dynMesh.instanceMatrix.needsUpdate = true;
+    for (const c of toFreeze) this.freeze(c);
+    // 固定で並びが変わったので書き直す
+    if (toFreeze.length) {
+      for (let i = 0; i < dyn.length; i++) {
+        const t = dyn[i].body.translation(), r = dyn[i].body.rotation();
+        _m.compose(_p.set(t.x, t.y, t.z), _q.set(r.x, r.y, r.z, r.w), _s);
+        this.dynMesh.setMatrixAt(i, _m);
+      }
+      this.dynMesh.count = dyn.length;
+    }
+    return spilledNow;
+  }
+
+  /** 見た目のドル箱の姿勢（トントンの揺れを含む） */
+  syncBoxVisual(dt) {
+    let bump = 0;
+    if (this.boxBump > 0) {
+      this.boxBump -= dt;
+      const t = 0.45 - this.boxBump;
+      bump = Math.max(0, Math.sin(t * Math.PI * 9)) * 0.22 * Math.exp(-t * 4);
+    }
+    this.boxGroup.position.copy(this.boxPos);
+    this.boxGroup.position.y += bump;
+    this.boxGroup.quaternion.copy(this.boxQuat);
+  }
+
+  get inBox() {
+    return this.coins.length - this.spilled;
+  }
+
+  /** ゲーム終了時：動いているメダルも箱の中のものは箱にくっつける（見た目だけ） */
+  freezeAllVisual() {
+    for (const c of [...this.dyn]) {
+      if (c.spilled) continue;
+      const t = c.body.translation(), r = c.body.rotation();
+      c.local = {
+        p: new THREE.Vector3(t.x, t.y, t.z).applyMatrix4(this.boxInv),
+        q: new THREE.Quaternion(r.x, r.y, r.z, r.w).premultiply(this.boxQinv),
+      };
+      this.removeDyn(c);
+      this.addFrozen(c);
+    }
+    for (let i = 0; i < this.dyn.length; i++) {
+      const t = this.dyn[i].body.translation(), r = this.dyn[i].body.rotation();
+      _m.compose(_p.set(t.x, t.y, t.z), _q.set(r.x, r.y, r.z, r.w), _s);
+      this.dynMesh.setMatrixAt(i, _m);
+      this.dynMesh.setColorAt(i, this.dyn[i].tint);
+    }
+    this.dynMesh.count = this.dyn.length;
+    this.dynMesh.instanceMatrix.needsUpdate = true;
+    this.dynMesh.instanceColor.needsUpdate = true;
+  }
+
+  render() {
+    this.renderer.render(this.scene, this.camera);
+  }
+}

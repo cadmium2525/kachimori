@@ -1,0 +1,300 @@
+{
+ "name": "カチモリ BGM",
+ "bpm": 80,
+ "sig": [
+  4,
+  4
+ ],
+ "bars": 16,
+ "key": "C major",
+ "style": "lofi",
+ "seed": 7,
+ "loop": true,
+ "tail": 0,
+ "chords": [
+  [
+   0,
+   "Dm7"
+  ],
+  [
+   4,
+   "G7"
+  ],
+  [
+   8,
+   "Cmaj7"
+  ],
+  [
+   12,
+   "Am7"
+  ],
+  [
+   16,
+   "Dm7"
+  ],
+  [
+   20,
+   "G7"
+  ],
+  [
+   24,
+   "Cmaj7"
+  ],
+  [
+   28,
+   "Am7"
+  ],
+  [
+   32,
+   "Dm7"
+  ],
+  [
+   36,
+   "Em7"
+  ],
+  [
+   40,
+   "Fmaj7"
+  ],
+  [
+   44,
+   "G7"
+  ],
+  [
+   48,
+   "Dm7"
+  ],
+  [
+   52,
+   "Em7"
+  ],
+  [
+   56,
+   "Fmaj7"
+  ],
+  [
+   60,
+   "G7"
+  ]
+ ],
+ "sections": [
+  {
+   "at": 0,
+   "len": 32,
+   "name": "A",
+   "label": "A"
+  },
+  {
+   "at": 32,
+   "len": 32,
+   "name": "B",
+   "label": "サビ"
+  }
+ ],
+ "sends": {
+  "reverb": {
+   "size": 1.2,
+   "decay": 2.2
+  }
+ },
+ "master": {
+  "loudness": -22
+ },
+ "tracks": [
+  {
+   "id": "keys",
+   "name": "エレピ",
+   "inst": "epiano",
+   "volume": 0.5,
+   "pan": -0.1,
+   "sends": {
+    "reverb": 0.25
+   },
+   "humanize": {
+    "time": 0.012,
+    "vel": 0.06
+   },
+   "fx": [
+    {
+     "type": "lofi",
+     "wow": 0.5,
+     "noise": 0.25,
+     "crackle": 0.3,
+     "tone": 6000,
+     "mix": 0.8
+    }
+   ],
+   "clips": [
+    {
+     "at": 0,
+     "len": 32,
+     "gen": {
+      "type": "chords",
+      "style": "lazy",
+      "tensions": true,
+      "register": 60,
+      "swing": 0.15,
+      "vel": 0.55,
+      "seed": 7001
+     }
+    },
+    {
+     "at": 32,
+     "len": 32,
+     "gen": {
+      "type": "chords",
+      "style": "lazy",
+      "tensions": true,
+      "register": 60,
+      "swing": 0.15,
+      "vel": 0.55,
+      "seed": 7002
+     }
+    }
+   ]
+  },
+  {
+   "id": "pad",
+   "name": "パッド",
+   "inst": "pad",
+   "volume": -6,
+   "sends": {
+    "reverb": 0.3
+   },
+   "clips": [
+    {
+     "at": 32,
+     "len": 32,
+     "gen": {
+      "type": "chords",
+      "style": "pad",
+      "register": 65,
+      "maxNotes": 3,
+      "vel": 0.5,
+      "seed": 7012
+     }
+    }
+   ]
+  },
+  {
+   "id": "mel",
+   "name": "ビブラフォン",
+   "inst": "vibraphone",
+   "volume": 1.5,
+   "pan": 0.15,
+   "sends": {
+    "reverb": 0.35,
+    "delay": 0.12
+   },
+   "humanize": {
+    "time": 0.01,
+    "vel": 0.06
+   },
+   "clips": [
+    {
+     "at": 0,
+     "len": 32,
+     "gen": {
+      "type": "melody",
+      "density": 0.35,
+      "lo": 62,
+      "hi": 84,
+      "pickup": 0.5,
+      "seed": 8130
+     }
+    },
+    {
+     "at": 32,
+     "len": 32,
+     "gen": {
+      "type": "melody",
+      "density": 0.5,
+      "lo": 62,
+      "hi": 84,
+      "pickup": 0.5,
+      "seed": 2130
+     }
+    }
+   ]
+  },
+  {
+   "id": "bass",
+   "name": "ベース",
+   "inst": "ebass",
+   "volume": -3.5,
+   "humanize": {
+    "time": 0.008
+   },
+   "clips": [
+    {
+     "at": 0,
+     "len": 32,
+     "gen": {
+      "type": "bass",
+      "style": "root",
+      "lo": 31,
+      "hi": 48,
+      "seed": 7031
+     }
+    },
+    {
+     "at": 32,
+     "len": 32,
+     "gen": {
+      "type": "bass",
+      "style": "synco",
+      "lo": 31,
+      "hi": 48,
+      "seed": 7032
+     }
+    }
+   ]
+  },
+  {
+   "id": "drums",
+   "name": "ドラム",
+   "type": "drums",
+   "kit": "lofi",
+   "volume": 4.5,
+   "sends": {
+    "reverb": 0.06
+   },
+   "humanize": {
+    "time": 0.006
+   },
+   "clips": [
+    {
+     "at": 0,
+     "len": 32,
+     "gen": {
+      "type": "drums",
+      "fill": 4,
+      "style": "lofi",
+      "seed": 7041,
+      "intensity": 0.5
+     }
+    },
+    {
+     "at": 32,
+     "len": 32,
+     "gen": {
+      "type": "drums",
+      "fill": 4,
+      "style": "lofi",
+      "seed": 7042,
+      "intensity": 0.85,
+      "crash": true
+     }
+    }
+   ]
+  }
+ ],
+ "compose": {
+  "style": "lofi",
+  "seed": 7,
+  "key": "C major",
+  "energy": 0.6,
+  "bpm": 80,
+  "loop": true
+ }
+}

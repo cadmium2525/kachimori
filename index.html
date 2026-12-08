@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#120c1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="ドル箱にメダルをひたすら詰める物理シミュレーションゲーム。カチ盛り・木の葉積みで枚数を稼げ。">
+<title>カチモリ - ドル箱メダル詰め</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="hud" class="hidden">
+      <div class="hud-left">
+      <div class="hud-count">
+        <span class="lbl">箱の中</span>
+        <span id="count">0</span><span class="unit">枚</span>
+      </div>
+      <div class="hud-sub">
+        <span>つまみ <b id="pinches">0</b>回</span>
+        <span>補給 <b>∞</b></span>
+        <span>ベスト <b id="best">0</b>枚</span>
+      </div>
+      </div>
+      <div class="hud-btns">
+        <button id="camBtn" class="round" title="視点を変える (V)" aria-label="視点を変える">
+          <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+        <button id="menuBtn" class="round" title="メニュー (Esc)" aria-label="メニュー">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="banner"></div>
+    <div id="hint"></div>
+  </div>
+
+  <div id="panel" class="hidden">
+    <div class="ctrl wide">
+      <div class="ctrl-head"><span>コインの角度</span><b id="tiltVal">90°</b></div>
+      <input type="range" id="coinTilt" min="0" max="90" step="1" value="90">
+      <div class="chips">
+        <button data-tilt="0">平置き</button>
+        <button data-tilt="35">寝かせ</button>
+        <button data-tilt="65">木の葉</button>
+        <button data-tilt="90">立て</button>
+      </div>
+    </div>
+    <div class="ctrl wide">
+      <div class="ctrl-head"><span>コインの向き</span><b id="yawVal">0°</b></div>
+      <input type="range" id="coinYaw" min="-90" max="90" step="1" value="0">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>箱の傾き（長さ）</span><b id="tzVal">0°</b></div>
+      <input type="range" id="boxTiltZ" min="-15" max="15" step="0.5" value="0">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>箱の傾き（幅）</span><b id="txVal">0°</b></div>
+      <input type="range" id="boxTiltX" min="-15" max="15" step="0.5" value="0">
+    </div>
+    <div class="actions">
+      <div class="stepper">
+        <button id="nMinus" aria-label="減らす">−</button>
+        <div class="stepper-val"><b id="nVal">10</b><small>枚つまむ</small></div>
+        <button id="nPlus" aria-label="増やす">＋</button>
+      </div>
+      <button id="tontonBtn" class="sub">トントン</button>
+      <button id="dropBtn" class="primary">置く</button>
+    </div>
+  </div>
+</div>
+
+<!-- タイトル -->
+<div id="title" class="overlay">
+  <div class="title-box">
+    <div class="logo">
+      <div class="logo-medal"></div>
+      <h1>カチモリ</h1>
+      <p class="tagline">ドル箱メダル詰めシミュレーター</p>
+    </div>
+    <div id="loading">読み込み中…</div>
+    <button id="startBtn" class="primary big" disabled>はじめる</button>
+    <button id="helpBtn" class="ghost">遊び方</button>
+    <p class="best-line">ベスト記録 <b id="titleBest">0</b> 枚</p>
+  </div>
+</div>
+
+<!-- 遊び方 -->
+<div id="help" class="overlay hidden">
+  <div class="sheet">
+    <h2>遊び方</h2>
+    <p>メダルを<b>親指と人差し指でつまんで</b>、ドル箱にどんどん詰めていきます。メダルは無限に補給されます。</p>
+    <p>メダルが<b>1 枚でも箱からこぼれたら終了</b>。箱の中のメダルを計数機に流し込み、枚数がスコアになります。</p>
+    <h3>操作</h3>
+    <table class="keys">
+      <tr><th>位置</th><td><span class="pc">マウスを動かす</span><span class="sp">画面を指でなぞる</span></td></tr>
+      <tr><th>置く</th><td><span class="pc">クリック / Space</span><span class="sp">「置く」ボタン</span></td></tr>
+      <tr><th>コインの向き</th><td><span class="pc">ホイール / Q・E</span><span class="sp">スライダー</span></td></tr>
+      <tr><th>コインの角度</th><td><span class="pc">Shift+ホイール / W・S、1〜4</span><span class="sp">スライダー・ボタン</span></td></tr>
+      <tr><th>箱を傾ける</th><td><span class="pc">矢印キー（R で水平）</span><span class="sp">スライダー</span></td></tr>
+      <tr><th>つまむ枚数</th><td><span class="pc">Z・X</span><span class="sp">−・＋</span></td></tr>
+      <tr><th>トントン</th><td><span class="pc">T</span><span class="sp">「トントン」ボタン</span></td></tr>
+      <tr><th>視点</th><td><span class="pc">右ドラッグで回す・Ctrl+ホイールで拡大・V で切り替え</span><span class="sp">2 本指で回す・ピンチで拡大</span></td></tr>
+    </table>
+    <h3>積み方のコツ</h3>
+    <ul>
+      <li><b>カチ盛り（立て）</b>：コインを立てて、壁や前の列にぴったり並べる。いちばん多く入る。</li>
+      <li><b>木の葉積み</b>：コインを斜めに寝かせ、前の列にもたれさせて少しずつ重ねる。</li>
+      <li><b>箱を傾ける</b>と、立てたコインが壁側にもたれて倒れにくくなる。</li>
+      <li><b>トントン</b>で箱をたたくと、上のメダルがすき間に落ち着く（やりすぎると…）。</li>
+    </ul>
+    <button class="primary closeHelp">わかった</button>
+  </div>
+</div>
+
+<!-- メニュー -->
+<div id="menu" class="overlay hidden">
+  <div class="sheet small">
+    <h2>メニュー</h2>
+    <div class="menu-row"><span>効果音</span><button id="sfxToggle" class="toggle"></button></div>
+    <div class="menu-row"><span>BGM</span><button id="bgmToggle" class="toggle"></button></div>
+    <div class="menu-row"><span>ぴったり寄せ（アシスト）</span><button id="snapToggle" class="toggle"></button></div>
+    <div class="menu-row"><span>ドル箱の色</span><div id="boxColors" class="swatches"></div></div>
+    <button id="resumeBtn" class="primary">続ける</button>
+    <button id="countNowBtn" class="ghost">ここで計数する</button>
+    <button id="menuHelpBtn" class="ghost">遊び方</button>
+    <button id="restartBtn" class="ghost">はじめから</button>
+  </div>
+</div>
+
+<!-- 結果 -->
+<div id="result" class="overlay hidden">
+  <div class="result-box">
+    <div class="result-head">計数結果</div>
+    <div class="result-count"><span id="resultCount">0</span><small>枚</small></div>
+    <div id="resultRank" class="result-rank"></div>
+    <div id="resultNew" class="result-new hidden">自己ベスト更新！</div>
+    <img id="scoreImg" alt="スコアカード">
+    <div class="result-btns">
+      <button id="shareBtn" class="primary">スコアカードを保存・共有</button>
+      <button id="againBtn" class="ghost">もう一度</button>
+    </div>
+  </div>
+</div>
+
+<noscript>このゲームを遊ぶには JavaScript を有効にしてください。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
