@@ -23,15 +23,11 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 /* HUD */
 #hud { position: absolute; left: 0; right: 0; top: 0; padding: calc(10px + var(--safe-t)) 12px 0; pointer-events: none; display: flex; align-items: flex-start; gap: 8px; }
 .hud-left { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.hud-count { background: linear-gradient(180deg, rgba(0,0,0,0.65), rgba(0,0,0,0.45)); border: 1px solid rgba(255, 210, 80, 0.35); border-radius: 12px; padding: 4px 12px 6px; display: flex; align-items: baseline; gap: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
-.hud-count .lbl { font-size: 12px; color: var(--dim); white-space: nowrap; }
-#count { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; color: #ffe27a; text-shadow: 0 0 12px rgba(255, 200, 40, 0.5); letter-spacing: 0.02em; }
-.hud-count .unit { font-size: 14px; color: #ffe27a; }
 .hud-sub { display: flex; gap: 10px; font-size: 12px; color: var(--dim); background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 99px; white-space: nowrap; }
 .hud-sub b { color: var(--text); font-variant-numeric: tabular-nums; }
 .hud-btns { margin-left: auto; display: flex; gap: 8px; pointer-events: auto; }
-.round { width: 42px; height: 42px; border-radius: 50%; background: rgba(0,0,0,0.5); border: 1px solid var(--line); display: grid; place-items: center; }
-.round svg { width: 22px; height: 22px; }
+.round { position: relative; flex: none; width: 42px; height: 42px; padding: 0; margin: 0; border-radius: 50%; background: rgba(0,0,0,0.5); border: 1px solid var(--line); -webkit-appearance: none; appearance: none; line-height: 0; }
+.round svg { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: block; pointer-events: none; }
 .round:active { transform: scale(0.94); }
 
 #banner { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.8); font-size: clamp(34px, 9vw, 72px); font-weight: 900; letter-spacing: 0.06em; color: #fff; text-shadow: 0 4px 0 #b3001a, 0 0 30px rgba(255, 40, 60, 0.8); opacity: 0; transition: opacity 0.25s, transform 0.35s cubic-bezier(.2,1.6,.4,1); pointer-events: none; white-space: nowrap; }
@@ -91,7 +87,6 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
   .stepper button { min-height: 38px; width: 34px; }
   #tontonBtn { flex: 1; min-height: 38px; padding: 0 8px; white-space: nowrap; }
   #dropBtn { flex-basis: 100%; min-height: 42px; font-size: 20px; }
-  #count { font-size: 24px; }
   .hud-sub { gap: 8px; font-size: 11px; }
 }
 /* 縦長で背の低いスマホ */

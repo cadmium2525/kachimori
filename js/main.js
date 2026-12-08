@@ -12,7 +12,7 @@ if (isTouch) document.body.classList.add('touch');
 
 const ui = {
   stage: $('stage'), canvas: $('c'), hud: $('hud'), panel: $('panel'), banner: $('banner'), hint: $('hint'),
-  count: $('count'), pinches: $('pinches'), best: $('best'),
+  pinches: $('pinches'), best: $('best'),
   coinTilt: $('coinTilt'), coinYaw: $('coinYaw'), boxTiltX: $('boxTiltX'), boxTiltZ: $('boxTiltZ'),
   tiltVal: $('tiltVal'), yawVal: $('yawVal'), txVal: $('txVal'), tzVal: $('tzVal'), nVal: $('nVal'),
   dropBtn: $('dropBtn'),
@@ -289,7 +289,6 @@ function startGame() {
   setBoxTilt(0, 0);
   game.held.ax = -BOX.inL / 2 + 2;
   ui.pinches.textContent = 0;
-  ui.count.textContent = 0;
   $('title').classList.add('hidden');
   $('result').classList.add('hidden');
   ui.hud.classList.remove('hidden');
@@ -448,7 +447,6 @@ $('againBtn').addEventListener('click', () => { audio.play('start', { gain: 0.5 
 
 /* ================= メインループ ================= */
 let last = performance.now();
-let shownCount = -1;
 let fpsAcc = 0, fpsN = 0;
 function frame(now) {
   const rawDt = Math.min(0.1, (now - last) / 1000);
@@ -486,8 +484,6 @@ function frame(now) {
   const sunT = state === 'ending' || state === 'result' ? new THREE.Vector3(20, 0, 0) : new THREE.Vector3(0, 0, 0);
   game.sun.target.position.lerp(sunT, Math.min(1, dt * 2));
   game.sun.position.set(game.sun.target.position.x - 14, 46, 22);
-  const n = state === 'play' || state === 'spill' || state === 'paused' ? game.inBox : shownCount;
-  if (n !== shownCount) { shownCount = n; ui.count.textContent = n.toLocaleString('ja-JP'); }
   game.render();
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) { window.__fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
