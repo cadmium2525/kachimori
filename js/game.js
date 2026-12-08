@@ -301,6 +301,26 @@ export class Game {
     return ch;
   }
 
+  /**
+   * 箱を傾け始めたとき：立てた・斜めのメダルは固定を外して、転がったり倒れたりできるようにする。
+   * 平らに置いたメダルは 15° ではすべらないので固定のまま。重くならないよう、山の上の方・新しく置いたものから。
+   */
+  loosenForTilt() {
+    const cap = Math.max(0, 70 - this.dyn.length);
+    if (!cap || !this.frozen.length) return;
+    let top = -Infinity;
+    for (const c of this.frozen) top = Math.max(top, c.local.p.y);
+    const cand = [];
+    for (const c of this.frozen) {
+      if (c.local.p.y < top - 3.2) continue;
+      const ay = Math.abs(_d.set(0, 1, 0).applyQuaternion(c.local.q).y);
+      if (ay > 0.8) continue;
+      cand.push(c);
+    }
+    cand.sort((a, b) => b.order - a.order);
+    for (const c of cand.slice(0, cap)) this.unfreeze(c);
+  }
+
   stepTilt(dt) {
     const rate = 18 * dt;
     const dx = this.tiltTarget.x - this.tilt.x, dz = this.tiltTarget.z - this.tilt.z;
@@ -311,6 +331,7 @@ export class Game {
       const bodies = this.boxBodies();
       if (this.boxBody.bodyType() !== R.RigidBodyType.KinematicPositionBased) {
         for (const b of bodies) b.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+        this.loosenForTilt();
         for (const c of this.dyn) c.body.wakeUp();
       }
       this.updateBoxPose();
@@ -520,7 +541,7 @@ export class Game {
       const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(h.worldQuat).setCanSleep(true));
       const col = this.world.createCollider(this.coinDesc().setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(thr), body);
       const tint = 0.9 + Math.random() * 0.1;
-      const coin = { body, collider: col, tint: new THREE.Color(tint, tint, tint * (0.975 + Math.random() * 0.025)), still: 0, age: 0, speed: 0, cool: 0, spilled: false, local: null, idx: -1 };
+      const coin = { body, collider: col, tint: new THREE.Color(tint, tint, tint * (0.975 + Math.random() * 0.025)), still: 0, age: 0, speed: 0, cool: 0, spilled: false, local: null, idx: -1, order: this.coins.length };
       this.byHandle.set(col.handle, coin);
       this.coins.push(coin);
       this.addDyn(coin);

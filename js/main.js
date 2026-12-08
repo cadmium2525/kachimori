@@ -10,6 +10,21 @@ import { BOX_COLORS } from './models.js';
 const $ = (id) => document.getElementById(id);
 if (isTouch) document.body.classList.add('touch');
 
+/* ダブルタップ・ピンチでページが拡大されないように（iOS Safari は user-scalable=no を無視する）。
+   2 回目のタップの既定動作を止め、ボタンならクリックだけ自分で送る（＋・− の連打が効くように） */
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => {
+  const now = performance.now();
+  const t = e.target;
+  if (now - lastTouchEnd < 350 && t instanceof Element && !t.closest('#c, input')) {
+    e.preventDefault();
+    const b = t.closest('button');
+    if (b && !b.disabled) b.click();
+  }
+  lastTouchEnd = now;
+}, { passive: false });
+for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+
 const ui = {
   stage: $('stage'), canvas: $('c'), hud: $('hud'), panel: $('panel'), banner: $('banner'), hint: $('hint'),
   pinches: $('pinches'), best: $('best'),
