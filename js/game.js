@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON } from './config.js';
+import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON, PRESS } from './config.js';
 import { audio } from './audio.js';
 import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
 import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
@@ -161,6 +161,7 @@ export class Game {
     const world = new R.World({ x: 0, y: -PHYS.gravity, z: 0 });
     world.lengthUnit = PHYS.lengthUnit;
     world.timestep = PHYS.dt;
+    world.integrationParameters.contact_natural_frequency = PHYS.contactHz;
     this.world = world;
     this.eq = new R.EventQueue(true);
 
@@ -251,6 +252,8 @@ export class Game {
     this.time = 0;
     this.pinchCount = 0;
     this.coinsPlaced = 0;
+    this.lastPlaced = null;
+    this.press = null;
     this.held = { n: 10, tilt: 90, yaw: 0, ax: -BOX.inL / 2 + 3, az: 0, y: 3, visible: true, lift: 0 };
     this.hoverLocalY = BOX.depth * 0.5;
     this.lastSoundTime = 0;
@@ -486,7 +489,16 @@ export class Game {
       const a = new THREE.Vector3(0, 1, 0).applyQuaternion(ql).multiplyScalar(half - COIN.HT);
       h.unsafe = this.unsupportedDir(tl.clone().add(a), _d) || this.unsupportedDir(tl.clone().sub(a), _d);
     }
+    // 押し込めそうな所か：少し薄いメダルなら 0.5cm 以上深く入る（すき間がほんの少しせまいだけ）
+    h.pressable = this.narrowGapBelow(start, qw, down, half, target, dt);
 
+    // 押し込んでいる間は、次のメダルはまだつままない（指は押しているメダルの上）
+    if (this.press) {
+      h.lift = Math.max(h.lift, 7);
+      this.hand.visible = false;
+      this.poseFingerPress();
+      return;
+    }
     // 見た目
     this.hand.position.copy(pos);
     this.hand.quaternion.copy(qw);
@@ -517,6 +529,7 @@ export class Game {
     }
     const up = new THREE.Vector3(0, 1, 0);
     this.fingerGroup.visible = h.visible;
+    this.fingers[0].visible = true;
     this.fingers.forEach((f, k) => {
       const s = k ? 1 : -1;
       const g = grip.clone().multiplyScalar(s);
@@ -529,6 +542,56 @@ export class Game {
     });
   }
 
+  /**
+   * 狙った所の下が「ほんの少しせまいすき間」か。厚さを片側 0.6mm 薄くした形で同じ所へ下ろしてみて、
+   * 0.5cm 以上深く入るなら、押し込めば入るかもしれない。狙いと箱の中身が変わらなければ前の結果を使う。
+   */
+  narrowGapBelow(start, qw, down, half, target, dt) {
+    const h = this.held;
+    const key = [h.ax, h.az, h.tilt, h.yaw].map((x) => x.toFixed(2)).join() + `|${h.n}|${this.coins.length}|${this.frozen.length}|${target.y.toFixed(2)}`;
+    const c = this._narrowCache;
+    if (c && c.key === key) return c.v;
+    if (c && c.age < 0.12) { c.age += dt; return c.v; }
+    // 置く所（ぴったり寄せでずらした後）の真上から下ろす
+    const from = target.clone().addScaledVector(down, -20);
+    const thin = new this.R.Cylinder(Math.max(0.03, half - 0.06), COIN.R - 0.02);
+    const hit = this.world.castShape(from, qw, down, thin, 0.0, 60, true);
+    const t2 = hit ? hit.time_of_impact : 60;
+    const v = t2 - 20 > 0.5 && t2 < 59;
+    this._narrowCache = { key, v, age: 0 };
+    return v;
+  }
+
+  /** 押し込んでいる指：人差し指の腹を、押しているメダルのてっぺんに当てる */
+  poseFingerPress() {
+    const pr = this.press;
+    const p = new THREE.Vector3(), tp = new THREE.Vector3();
+    let n = 0;
+    for (const c of pr.coins) {
+      if (!c.body || c.spilled) continue;
+      p.add(this.coinTop(c, tp));
+      n++;
+    }
+    if (!n) return;
+    p.multiplyScalar(1 / n);
+    // 指はまわりのメダルより下へは入らない（押したメダルがその下の空きへ落ちても、指は表面に残る）
+    let fl = -Infinity;
+    for (const f of pr.floors) fl = Math.max(fl, f);
+    p.y = Math.max(p.y, fl);
+    p.applyMatrix4(this.boxMatrix);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.boxQuat);
+    // 指は向こう側へ伸びる（カメラから見て奥）、腹が下を向く
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).projectOnPlane(up);
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const z = new THREE.Vector3().crossVectors(up, fwd);
+    const f = this.fingers[1];
+    f.position.copy(p);
+    f.quaternion.setFromRotationMatrix(_m.makeBasis(up, fwd, z));
+    this.fingers[0].visible = false;
+    this.fingerGroup.visible = true;
+  }
+
   /** つまんだメダルを放す */
   release() {
     const h = this.held;
@@ -537,7 +600,7 @@ export class Game {
     const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(h.worldQuat);
     const n = h.n;
     const thr = this.coinMass * PHYS.gravity * 1.6;
-
+    const placed = [];
     for (let i = 0; i < n; i++) {
       const o = (i - (n - 1) / 2) * (2 * COIN.HT + COIN.GAP);
       const p = h.worldPos.clone().addScaledVector(axis, o);
@@ -548,7 +611,9 @@ export class Game {
       this.byHandle.set(col.handle, coin);
       this.coins.push(coin);
       this.addDyn(coin);
+      placed.push(coin);
     }
+    this.lastPlaced = placed;
     this.pinchCount++;
     this.coinsPlaced += n;
     // 音：ジャラッ
@@ -659,6 +724,119 @@ export class Game {
   }
 
   /**
+   * 押し込み：置いたばかりのメダルを指で下へ押す（pressEnd まで、最長 PRESS.maxTime 秒）。
+   * まわりの固定したメダルは外して、押されたらずれたり傾いたりできるようにする。入るかどうかは物理で決まる。
+   */
+  pressStart() {
+    if (this.press || !this.lastPlaced) return false;
+    const coins = this.lastPlaced.filter((c) => c.body && !c.spilled);
+    if (!coins.length) return false;
+    const mine = new Set(coins);
+    const tops = coins.map((c) => this.coinTop(c, new THREE.Vector3()));
+    let minY = Infinity;
+    for (const t of tops) minY = Math.min(minY, t.y);
+    // 指先が止まる高さ：押しているメダルのてっぺんのまわり（指先の幅）にある、ほかのメダルのてっぺん。
+    // それより下へは指が入らないので、まわりと同じ高さ（指先が少しへこむ分だけ下）まで押せる
+    const pad2 = PRESS.pad * PRESS.pad;
+    const floors = tops.map((t) => t.y - PRESS.maxDepth);
+    const tp = new THREE.Vector3();
+    const r2 = PRESS.radius * PRESS.radius;
+    const near = [];
+    const visit = (c) => {
+      if (mine.has(c) || c.spilled) return;
+      this.coinTop(c, tp);
+      tops.forEach((t, i) => {
+        if ((tp.x - t.x) ** 2 + (tp.z - t.z) ** 2 < pad2) floors[i] = Math.max(floors[i], tp.y - PRESS.squish);
+      });
+      // 山のすそ近く（ふちより上で、すべり出す境目に近い）メダルは、押しても動かさない（山の外側の皮）
+      if (!c.body && c.local.p.y > minY - PRESS.below && this.heapMargin(c.local.p) > PRESS.edge) {
+        let d2 = Infinity;
+        for (const t of tops) d2 = Math.min(d2, (c.local.p.x - t.x) ** 2 + (c.local.p.z - t.z) ** 2);
+        if (d2 < r2) near.push([d2, c]);
+      }
+    };
+    for (const c of this.frozen) visit(c);
+    for (const c of this.dyn) visit(c);
+    // 押されてずれたり傾いたりできるよう、すぐまわりのメダルの固定を外す
+    near.sort((x, y) => x[0] - y[0]);
+    for (const [, c] of near.slice(0, PRESS.free)) this.unfreeze(c);
+    for (const c of this.dyn) c.body.wakeUp();
+    // 指先で押さえているので、押しているメダルは傾いて倒れにくい
+    for (const c of coins) c.body.setAngularDamping(PRESS.hold);
+    this.press = { coins, floors, t: 0, sunk: 0 };
+    return true;
+  }
+
+  /** ふちより上の山で、すべり出す境目までの余裕（cm）。ふちより下なら Infinity */
+  heapMargin(p) {
+    const h = p.y - BOX.depth;
+    if (h <= 0.05) return Infinity;
+    return Math.min(BOX.inL / 2 - Math.abs(p.x), BOX.inW / 2 - Math.abs(p.z)) - h / HEAP_SLOPE;
+  }
+
+  /** メダルのいちばん高い所（箱の座標） */
+  coinTop(c, out) {
+    let q;
+    if (c.body) {
+      const t = c.body.translation(), r = c.body.rotation();
+      out.set(t.x, t.y, t.z).applyMatrix4(this.boxInv);
+      q = _q.set(r.x, r.y, r.z, r.w).premultiply(this.boxQinv);
+    } else {
+      out.copy(c.local.p);
+      q = c.local.q;
+    }
+    const a = _d.set(0, 1, 0).applyQuaternion(q);
+    // 円盤の面の中で、いちばん上を向いた向き
+    const ux = -a.x * a.y, uy = 1 - a.y * a.y, uz = -a.z * a.y;
+    const ul = Math.hypot(ux, uy, uz);
+    if (ul > 1e-4) out.x += (ux / ul) * COIN.R, out.y += (uy / ul) * COIN.R, out.z += (uz / ul) * COIN.R;
+    out.y += COIN.HT * Math.abs(a.y);
+    return out;
+  }
+
+  /** コライダーがほかとめり込んでいる深さの最大（cm） */
+  maxPenetration(col) {
+    let pen = 0;
+    this.world.contactPairsWith(col, (o) => {
+      this.world.contactPair(col, o, (m) => {
+        for (let j = 0, n = m.numContacts(); j < n; j++) pen = Math.max(pen, -m.contactDist(j));
+      });
+    });
+    return pen;
+  }
+
+  pressEnd() {
+    if (this.press) for (const c of this.press.coins) if (c.body) c.body.setAngularDamping(0);
+    this.press = null;
+  }
+
+  stepPress(dt) {
+    const pr = this.press;
+    pr.t += dt;
+    const down = _p.set(0, -1, 0).applyQuaternion(this.boxQuat);
+    const k = this.coinMass * PHYS.gravity * PRESS.force * dt;
+    const tp = new THREE.Vector3();
+    pr.coins.forEach((c, i) => {
+      if (!c.body || c.spilled) return;
+      // 指先がまわりのメダルに当たる高さまで（それより下へ落ちたら、もう指は触れていない）
+      if (this.coinTop(c, tp).y <= pr.floors[i]) return;
+      const v = c.body.linvel();
+      const vd = v.x * down.x + v.y * down.y + v.z * down.z;
+      // 指先の摩擦：押さえているメダルは横へは逃げない（山のふちで押しても外へすべり出さない）
+      const lx = v.x - down.x * vd, ly = v.y - down.y * vd, lz = v.z - down.z * vd;
+      const lv = Math.hypot(lx, ly, lz);
+      if (lv > 1e-3) {
+        const j = Math.min(this.coinMass * lv, PRESS.grip * k) / lv;
+        c.body.applyImpulse({ x: -lx * j, y: -ly * j, z: -lz * j }, true);
+      }
+      // メダルは硬いので、すき間がもう広がらない（となりとの接触がめり込みはじめる）なら、それ以上は押せない
+      if (this.maxPenetration(c.collider) > PRESS.maxPen) return;
+      if (vd < PRESS.maxSpeed) c.body.applyImpulse({ x: down.x * k, y: down.y * k, z: down.z * k }, true);
+    });
+    if (pr.t > PRESS.maxTime) this.pressEnd();
+  }
+
+  /**
    * トントン：箱を台に軽く打ちつける。表面のメダルは衝撃で少し跳ね、揺れている間はすべりやすくなるので、
    * 箱が傾いていれば低い方へ寄り、平らならすき間に落ち着く。
    */
@@ -739,6 +917,7 @@ export class Game {
     let n = 0;
     while (this.acc >= PHYS.dt && n < PHYS.maxSubsteps) {
       this.stepTilt(PHYS.dt);
+      if (this.press) this.stepPress(PHYS.dt);
       this.world.step(this.eq);
       this.acc -= PHYS.dt;
       n++;
@@ -806,7 +985,7 @@ export class Game {
     const dyn = this.dyn;
     const B = BOX;
     let spilledNow = null;
-    const canFreeze = allowFreeze && this.boxBody.bodyType() === this.R.RigidBodyType.Fixed && this.boxBump <= 0;
+    const canFreeze = allowFreeze && this.boxBody.bodyType() === this.R.RigidBodyType.Fixed && this.boxBump <= 0 && !this.press;
     const toFreeze = [];
     for (let i = 0; i < dyn.length; i++) {
       const c = dyn[i];

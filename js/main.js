@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '../vendor/rapier.mjs';
-import { BOX, PINCH, RANKS, TILT_MAX, isTouch } from './config.js';
+import { BOX, PINCH, RANKS, TILT_MAX, PRESS, isTouch } from './config.js';
 import { audio } from './audio.js';
 import { Game } from './game.js';
 import { Ending, takeSnapshot } from './ending.js';
@@ -149,14 +149,57 @@ document.querySelectorAll('.chips button').forEach((b) => b.addEventListener('cl
 $('nMinus').addEventListener('click', () => { setN(held().n - 1); audio.play('click', { gain: 0.3 }); });
 $('nPlus').addEventListener('click', () => { setN(held().n + 1); audio.play('click', { gain: 0.3 }); });
 $('tontonBtn').addEventListener('click', () => { if (state === 'play') game.tonton(); });
-ui.dropBtn.addEventListener('click', () => drop());
+// 置く：押したらすぐ置く。そのまま押さえていると、置いたメダルを指でギュッと押し込む（離すまで）
+let lastDropAt = -1e9;
+ui.dropBtn.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  holdStart('btn');
+});
+ui.dropBtn.addEventListener('contextmenu', (e) => e.preventDefault()); // 長押しでメニューが出ないように
+ui.dropBtn.addEventListener('click', (e) => { if (e.detail === 0 && performance.now() - lastDropAt > 400) drop(); }); // キーボードの Enter
+for (const ev of ['pointerup', 'pointercancel']) window.addEventListener(ev, () => holdEnd('btn'));
 $('camBtn').addEventListener('click', () => { cam.user = false; applyPreset((cam.preset + 1) % PRESETS.length); audio.play('click', { gain: 0.3 }); showHint(`視点：${PRESETS[cam.preset].name}`); });
 
 function drop() {
-  if (state !== 'play') return;
+  if (state !== 'play') return false;
   if (game.release()) {
     ui.pinches.textContent = game.pinchCount;
+    lastDropAt = performance.now();
+    return true;
   }
+  return false;
+}
+
+/* 押し込み：置いたあと押さえ続けていると、指で押し込む */
+const hold = { by: null, timer: 0 };
+let pressing = false;
+function holdStart(by, alreadyDropped = false) {
+  if (state !== 'play' || hold.by) return;
+  if (!alreadyDropped && !drop()) return;
+  hold.by = by;
+  clearTimeout(hold.timer);
+  const begin = () => {
+    if (hold.by !== by || state !== 'play') return;
+    if (game.pressStart()) {
+      pressing = true;
+      ui.dropBtn.classList.add('pressing');
+      audio.play('press', { gain: 0.8, rate: 0.95 + Math.random() * 0.1 });
+    }
+  };
+  // マウスは長押しと分かってから置くので、すぐ押し込む
+  if (alreadyDropped) begin();
+  else hold.timer = setTimeout(begin, PRESS.delay * 1000);
+}
+function holdEnd(by) {
+  if (hold.by !== by) return;
+  hold.by = null;
+  clearTimeout(hold.timer);
+  stopPress();
+}
+function stopPress() {
+  if (pressing) game.pressEnd();
+  pressing = false;
+  ui.dropBtn.classList.remove('pressing');
 }
 
 /* ================= 入力：指・マウス ================= */
@@ -192,8 +235,16 @@ function aimRelative(prev, cur) {
 ui.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 ui.canvas.addEventListener('pointerdown', (e) => {
   ui.canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, type: e.pointerType, button: e.button, t: performance.now() });
-  if (e.pointerType === 'mouse' && e.button === 0 && state === 'play') aimAbsolute(e);
+  const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, type: e.pointerType, button: e.button, t: performance.now(), held: false };
+  pointers.set(e.pointerId, p);
+  if (e.pointerType === 'mouse' && e.button === 0 && state === 'play') {
+    aimAbsolute(e);
+    // 動かさずに押さえ続けたら、置いてそのまま押し込む
+    p.timer = setTimeout(() => {
+      if (pointers.get(e.pointerId) !== p || Math.hypot(p.x - p.sx, p.y - p.sy) >= 8 || state !== 'play') return;
+      if (drop()) { p.held = true; holdStart('mouse', true); }
+    }, PRESS.delay * 1000);
+  }
 });
 ui.canvas.addEventListener('pointermove', (e) => {
   const p = pointers.get(e.pointerId);
@@ -223,7 +274,9 @@ const endPointer = (e) => {
   const p = pointers.get(e.pointerId);
   pointers.delete(e.pointerId);
   if (!p) return;
-  if (p.type === 'mouse' && p.button === 0 && e.type === 'pointerup' && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 8) drop();
+  clearTimeout(p.timer);
+  if (p.held) holdEnd('mouse');
+  else if (p.type === 'mouse' && p.button === 0 && e.type === 'pointerup' && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 8) drop();
 };
 ui.canvas.addEventListener('pointerup', endPointer);
 ui.canvas.addEventListener('pointercancel', endPointer);
@@ -245,13 +298,15 @@ function zoom(f) {
   cam.goal.distK = THREE.MathUtils.clamp(cam.goal.distK * f, 0.45, 2.2);
 }
 
+window.addEventListener('keyup', (e) => { if (e.key === ' ') holdEnd('key'); });
+window.addEventListener('blur', () => { holdEnd('key'); holdEnd('btn'); holdEnd('mouse'); });
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement && e.key !== 'Escape') { /* スライダー上でも下のキーは使う */ }
   if (e.key === 'Escape') { if (state === 'play') openMenu(); else if (!$('menu').classList.contains('hidden')) closeMenu(); return; }
   if (state !== 'play') return;
   const tx = Number(ui.boxTiltX.value), tz = Number(ui.boxTiltZ.value);
   switch (e.key.toLowerCase()) {
-    case ' ': e.preventDefault(); drop(); break;
+    case ' ': e.preventDefault(); if (!e.repeat) holdStart('key'); break;
     case 'q': setYaw(held().yaw - 15); break;
     case 'e': setYaw(held().yaw + 15); break;
     case 'w': setTilt(held().tilt + 5); break;
@@ -276,6 +331,7 @@ window.addEventListener('keydown', (e) => {
 /* ================= 画面の切り替え ================= */
 let hintTimer = 0;
 let unsafeHintAt = -1e9;
+let pressHintAt = -1e9, pressHints = 0;
 function showHint(text, ms = 3500) {
   ui.hint.textContent = text;
   ui.hint.style.opacity = 1;
@@ -475,7 +531,15 @@ function frame(now) {
     game.updateHeld(dt);
     smoothHover += (game.hoverLocalY - smoothHover) * Math.min(1, dt * 4);
     if (sp) startSpill(sp);
-    ui.dropBtn.disabled = game.held.lift > 2.5;
+    // （disabled にすると、押さえている指を離したことが分からなくなるので見た目だけ）
+    ui.dropBtn.classList.toggle('wait', game.held.lift > 2.5 && !pressing);
+    if (pressing && !game.press) stopPress();
+    // 少ない枚数で、少しせまいすき間を狙っているとき（何度も出るとうるさいので 3 回まで）
+    if (game.held.pressable && game.held.n <= 5 && !pressing && pressHints < 3 && performance.now() - pressHintAt > 25000) {
+      pressHintAt = performance.now();
+      pressHints++;
+      showHint(isTouch ? 'すき間が少しせまい所は「置く」を長押しすると、指でギュッと押し込めます' : 'すき間が少しせまい所は、クリックかスペースを長押しすると、指でギュッと押し込めます', 4500);
+    }
     // ふちより上で、山のすそからはみ出す所を狙っているとき（つまんだメダルが赤くなる）
     if (game.held.unsafe && performance.now() - unsafeHintAt > 20000) {
       unsafeHintAt = performance.now();
@@ -492,6 +556,8 @@ function frame(now) {
     // こぼれたメダルはテーブルの上で止まるまで動かす
     if (game.dyn.length) { game.stepPhysics(dt); game.updateCoins(dt, false); }
   }
+  // 遊んでいる時以外（メニュー・こぼれた後）は押し込みをやめる
+  if (state !== 'play' && (pressing || game.press)) { stopPress(); game.pressEnd(); hold.by = null; }
   if (state === 'play' || state === 'spill' || state === 'paused') game.syncBoxVisual(state === 'paused' ? 0 : dt);
   if (state === 'paused') game.updateHeld(0);
   updateCamera(dt);

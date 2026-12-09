@@ -80,6 +80,14 @@ for (let k = 0; k < 3; k++) sfx[`place${k}`] = { def: { layers: jangle({ len: 0.
 for (let k = 0; k < 2; k++) sfx[`grab${k}`] = { def: { layers: [...jangle({ len: 0.4, count: 34, damp: 0.05, freeRate: 0.12, curve: (u) => (u < 0.2 ? u / 0.2 : Math.exp(-(u - 0.2) * 3)), spread: 1.2 }), { src: 'pink', width: 0.7, filter: { type: 'bp', freq: 5500, q: 0.8 }, amp: [[0, 0], [0.05, 1], [0.35, 0, 'out']], gain: -26 }], fx: [{ type: 'reverb', size: 0.6, decay: 0.6, mix: 0.1 }], normalize: -1, seed: 80 + k } };
 // 箱をトントン
 sfx.tonton = { def: { layers: [...plasticHit({ f: 520, gain: 0 }), ...plasticHit({ at: 0.16, f: 540, gain: -2 }), ...jangle({ len: 0.5, count: 40, damp: 0.04, freeRate: 0.05, curve: (u) => (u < 0.45 ? 1 : 0.6) * Math.exp(-u * 1.5), base: -6 })], fx: [{ type: 'reverb', size: 0.5, decay: 0.5, mix: 0.08 }], normalize: -1, seed: 90 } };
+// 押し込む「ギュッ」：せまいすき間でメダル同士がこすれる音と、押さえられて短く詰まった鳴り
+sfx.press = { wav: true, def: { layers: [
+  { src: 'noise', filter: { type: 'bp', freq: [[0, 1900], [0.2, 2600]], q: 3 }, amp: [[0, 0], [0.015, 1], [0.13, 0.65], [0.22, 0, 'out']], gain: -10 },
+  { src: 'noise', filter: { type: 'bp', freq: 5200, q: 4 }, amp: [[0, 0], [0.03, 1], [0.17, 0, 'out']], gain: -17 },
+  ...coinHit({ f: 3100, decay: 0.025 }),
+  ...coinHit({ at: 0.06, f: 3550, decay: 0.02, gain: -5, pan: 0.15 }),
+  ...coinHit({ at: 0.14, f: 2900, decay: 0.035, gain: -2, pan: -0.1 }),
+], normalize: -1, seed: 130 } };
 // こぼれて机に落ちる
 sfx.spill = { def: { layers: [...jangle({ len: 0.9, count: 70, damp: 0.09, freeRate: 0.4, free: 0.35, curve: (u) => Math.exp(-u * 3) }), ...[0, 0.05, 0.12, 0.2, 0.33].flatMap((t, k) => plasticHit({ at: t, f: 400 + k * 30, gain: -4 - k * 2 }))], fx: [{ type: 'reverb', size: 0.9, decay: 0.9, mix: 0.12 }], normalize: -1, seed: 100 } };
 // 計数機へ流し込む長いジャラジャラ（ループして使う）

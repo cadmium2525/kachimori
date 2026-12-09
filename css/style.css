@@ -59,7 +59,10 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .primary { background: linear-gradient(180deg, #ffd84d, #f5a300); color: #2a1600; font-weight: 800; border-radius: 12px; box-shadow: 0 3px 0 #a35f00, 0 6px 18px rgba(255, 170, 0, 0.3); }
 .primary:active { transform: translateY(2px); box-shadow: 0 1px 0 #a35f00; }
 .primary:disabled { filter: grayscale(0.7) brightness(0.7); }
-#dropBtn { flex: 1; font-size: 22px; letter-spacing: 0.2em; min-height: 52px; }
+#dropBtn { flex: 1; font-size: 22px; letter-spacing: 0.2em; min-height: 52px; line-height: 1.1; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#dropBtn small { display: block; font-size: 10px; letter-spacing: 0.02em; font-weight: 700; opacity: 0.7; }
+#dropBtn.wait { filter: grayscale(0.7) brightness(0.7); }
+#dropBtn.pressing { transform: translateY(3px); box-shadow: 0 0 0 #a35f00, inset 0 2px 6px rgba(120, 60, 0, 0.45); filter: brightness(1.06); }
 .ghost { background: rgba(255,255,255,0.08); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; font-weight: 700; }
 
 /* 横長の画面（PC・横向き）：パネルを右に */

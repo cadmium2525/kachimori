@@ -6,6 +6,7 @@ const FILES = {
   place: ['place0.mp3', 'place1.mp3', 'place2.mp3'],
   grab: ['grab0.mp3', 'grab1.mp3'],
   tonton: ['tonton.mp3'],
+  press: ['press.wav'],
   spill: ['spill.mp3'],
   pour: ['pour.mp3'],
   motor: ['motor.mp3'],
