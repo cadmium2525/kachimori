@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE } from './config.js';
+import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON } from './config.js';
 import { audio } from './audio.js';
 import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
 import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
@@ -17,6 +17,8 @@ const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3(1, 1, 1);
 const _v = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _ZERO = { x: 0, y: 0, z: 0 };
+const NEIGHBORS8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const _c = new THREE.Color();
 
 /**
@@ -206,7 +208,8 @@ export class Game {
   }
 
   coinDesc() {
-    return this.R.ColliderDesc.cylinder(COIN.HT, COIN.R).setDensity(COIN.DENSITY).setFriction(COIN.FRICTION).setRestitution(COIN.RESTITUTION);
+    // 摩擦は接する 2 つの小さい方を使う（トントンでメダルの摩擦を下げたとき、箱の底の上でもすべるように）
+    return this.R.ColliderDesc.cylinder(COIN.HT, COIN.R).setDensity(COIN.DENSITY).setFriction(COIN.FRICTION).setFrictionCombineRule(this.R.CoefficientCombineRule.Min).setRestitution(COIN.RESTITUTION);
   }
 
   /* ================= 状態のリセット ================= */
@@ -541,7 +544,7 @@ export class Game {
       const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation(h.worldQuat).setCanSleep(true));
       const col = this.world.createCollider(this.coinDesc().setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(thr), body);
       const tint = 0.9 + Math.random() * 0.1;
-      const coin = { body, collider: col, tint: new THREE.Color(tint, tint, tint * (0.975 + Math.random() * 0.025)), still: 0, age: 0, speed: 0, cool: 0, spilled: false, local: null, idx: -1, order: this.coins.length };
+      const coin = { body, collider: col, tint: new THREE.Color(tint, tint, tint * (0.975 + Math.random() * 0.025)), still: 0, age: 0, speed: 0, cool: 0, spilled: false, local: null, idx: -1, order: this.coins.length, fric: COIN.FRICTION, slipT: 0, loose: false };
       this.byHandle.set(col.handle, coin);
       this.coins.push(coin);
       this.addDyn(coin);
@@ -647,26 +650,86 @@ export class Game {
     coin.collider = col;
     coin.still = 0;
     coin.age = 0.3;
+    coin.fric = COIN.FRICTION;
+    coin.slipT = 0;
+    coin.loose = false;
     this.byHandle.set(col.handle, coin);
     this.removeFrozen(coin);
     this.addDyn(coin);
   }
 
-  /** トントン：箱を軽くたたいて、上の方のメダルを落ち着かせる */
+  /**
+   * トントン：箱を台に軽く打ちつける。表面のメダルは衝撃で少し跳ね、揺れている間はすべりやすくなるので、
+   * 箱が傾いていれば低い方へ寄り、平らならすき間に落ち着く。
+   */
   tonton() {
     if (this.boxBump > 0) return;
     this.boxBump = 0.45;
-    const k = Math.min(90, this.frozen.length);
-    const recent = this.frozen.slice(-k);
-    for (const c of recent) this.unfreeze(c);
+    const cap = Math.max(0, TONTON.max - this.dyn.length);
+    for (const c of this.surfaceCoins(cap)) this.unfreeze(c);
+    const m = this.coinMass;
     for (const c of this.dyn) {
       if (c.spilled) continue;
-      const m = this.coinMass;
-      c.body.applyImpulse({ x: (Math.random() - 0.5) * m * 4, y: m * (5 + Math.random() * 6), z: (Math.random() - 0.5) * m * 4 }, true);
-      c.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 0.6, y: 0, z: (Math.random() - 0.5) * m * 0.6 }, true);
+      c.body.applyImpulse({ x: (Math.random() - 0.5) * m * 1.5, y: m * (9 + Math.random() * 7), z: (Math.random() - 0.5) * m * 1.5 }, true);
+      c.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 0.3, y: 0, z: (Math.random() - 0.5) * m * 0.3 }, true);
+      c.slipT = TONTON.slipTime;
       c.still = 0;
     }
     audio.play('tonton', { gain: 0.9 });
+  }
+
+  /**
+   * トントンで動けるメダルを最大 cap 枚選ぶ。同じ場所の上の方にあって（埋もれていない）、
+   * 箱が傾いていれば坂の下の方向のどこかにすき間があるもの、平らならとなりに低い所があるもの。
+   * 詰まっていて動けないメダルまで動かすと重いだけなので選ばない。
+   */
+  surfaceCoins(cap) {
+    if (!cap || !this.frozen.length) return [];
+    const cell = 1.3;
+    const ix = (v) => Math.floor(v / cell);
+    const tops = new Map();
+    const put = (p) => {
+      const k = ix(p.x) * 1000 + ix(p.z);
+      if (!(tops.get(k) >= p.y)) tops.set(k, p.y);
+    };
+    for (const c of this.frozen) put(c.local.p);
+    for (const c of this.dyn) {
+      if (c.spilled) continue;
+      const t = c.body.translation();
+      put(_v.set(t.x, t.y, t.z).applyMatrix4(this.boxInv));
+    }
+    const topAt = (x, z) => tops.get(ix(x) * 1000 + ix(z)) ?? -Infinity;
+    const inside = (x, z, y) => {
+      const u = THREE.MathUtils.clamp(y / BOX.depth, 0, 1);
+      return Math.abs(x) < BOX.botL / 2 + ((BOX.inL - BOX.botL) / 2) * u - 0.3 && Math.abs(z) < BOX.botW / 2 + ((BOX.inW - BOX.botW) / 2) * u - 0.3;
+    };
+    const gl = _d.set(0, -1, 0).applyQuaternion(this.boxQinv);
+    const slope = Math.hypot(gl.x, gl.z);
+    const tilted = slope > 0.035;
+    const dx = tilted ? gl.x / slope : 0, dz = tilted ? gl.z / slope : 0;
+    const cand = [];
+    for (const c of this.frozen) {
+      const p = c.local.p;
+      if (p.y < topAt(p.x, p.z) - 1.8) continue;
+      let free = false;
+      if (tilted) {
+        for (let k = 1; k <= 24 && !free; k++) {
+          const x = p.x + dx * k * cell, z = p.z + dz * k * cell;
+          if (!inside(x, z, p.y)) break;
+          if (topAt(x, z) < p.y - 0.6) free = true;
+        }
+      } else {
+        for (const [ox, oz] of NEIGHBORS8) {
+          const x = p.x + ox * cell, z = p.z + oz * cell;
+          if (inside(x, z, p.y) && topAt(x, z) < p.y - 0.6) { free = true; break; }
+        }
+      }
+      if (free) cand.push(c);
+    }
+    // 傾いていれば坂の下の方（すき間に近い方）から：前が動けば、次のトントンで後ろも続く
+    if (tilted) cand.sort((a, b) => b.local.p.x * dx + b.local.p.z * dz - (a.local.p.x * dx + a.local.p.z * dz));
+    else cand.sort((a, b) => b.local.p.y - a.local.p.y || b.order - a.order);
+    return cand.slice(0, cap);
   }
 
   /* ================= 1 フレーム ================= */
@@ -728,6 +791,16 @@ export class Game {
     return true;
   }
 
+  /**
+   * メダルの摩擦を変える。Rapier は接触ができたときの摩擦を覚えていて setFriction だけでは今の接触に効かないので、
+   * コライダーを「変更あり」にして接触を作り直させる。
+   */
+  setCoinFriction(c, fr) {
+    c.collider.setFriction(fr);
+    c.collider.setTranslationWrtParent(_ZERO);
+    c.fric = fr;
+  }
+
   /** 動いているメダルの見た目の更新・固定・こぼれの判定 */
   updateCoins(dt, allowFreeze = true) {
     const dyn = this.dyn;
@@ -746,20 +819,17 @@ export class Game {
       const ws = Math.hypot(w.x, w.y, w.z);
       c.age += dt;
       c.cool -= dt;
+      if (c.slipT > 0) c.slipT -= dt;
       if (!c.spilled) {
         // こぼれたか（箱の座標で判定）
         _v.set(t.x, t.y, t.z).applyMatrix4(this.boxInv);
         // ふちより上：山のすそより外にはみ出したメダルは支えがなく、外へすべり落ちる
         const loose = this.unsupportedDir(_v, _d);
+        c.loose = loose;
         if (loose) {
-          if (!c.loose) c.collider.setFriction(0.08);
-          c.loose = true;
           const k = this.coinMass * PHYS.gravity * 0.45 * dt;
           _d.applyQuaternion(this.boxQuat);
           body.applyImpulse({ x: _d.x * k, y: 0, z: _d.z * k }, true);
-        } else if (c.loose) {
-          c.collider.setFriction(COIN.FRICTION);
-          c.loose = false;
         }
         const outside = Math.abs(_v.x) > B.inL / 2 + B.flangeEnd + 0.1 || Math.abs(_v.z) > B.inW / 2 + B.flange + 0.1;
         if ((outside && _v.y < B.depth - 0.2) || _v.y < -0.6) {
@@ -768,11 +838,14 @@ export class Game {
           spilledNow = c;
         }
       }
+      // 摩擦：山のすそからはみ出した（すべり落ちる）> トントンの揺れ > ふつう
+      const fr = c.loose ? 0.08 : c.slipT > 0 ? TONTON.slipFriction : COIN.FRICTION;
+      if (c.fric !== fr) this.setCoinFriction(c, fr);
       if (body.isSleeping() || (c.speed < 0.6 && ws < 0.6)) c.still += dt;
       else c.still = 0;
       // ふちより上の山は、ゆっくりすべり出すこともあるので長めに見てから固定する
       const need = !c.spilled && _v.y > B.depth - 0.5 ? 0.9 : 0.45;
-      if (canFreeze && !c.spilled && !c.loose && c.age > 0.4 && (c.still > need || (c.age > 8 && c.speed < 3 && ws < 3))) toFreeze.push(c);
+      if (canFreeze && !c.spilled && !c.loose && !(c.slipT > 0) && c.age > 0.4 && (c.still > need || (c.age > 8 && c.speed < 3 && ws < 3))) toFreeze.push(c);
     }
     // 動いているメダルが多すぎると重くなるので、落ち着いたものから固定する
     if (canFreeze && dyn.length - toFreeze.length > 160) {

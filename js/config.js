@@ -42,6 +42,9 @@ export const TILT_MAX = 15; // ドル箱の傾きの上限（度）
 // ふちより上の山の傾き（tan）。ふちからの高さ h のメダルは、壁から h / HEAP_SLOPE 以上内側にないと
 // 支えがなく外へすべり落ちる（約 37°）
 export const HEAP_SLOPE = 0.75;
+// トントン：揺れている間（slipTime 秒）のメダルの摩擦。箱が傾いていれば低い方へ寄る
+// max：トントンで動かすメダルの上限（多いほど重い）
+export const TONTON = { slipTime: 0.16, slipFriction: 0.08, max: 110 };
 
 export const COUNTER_POS = { x: 40, z: -2 };
 
