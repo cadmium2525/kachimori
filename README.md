@@ -102,8 +102,22 @@ python3 -m http.server 8000
 
 （ES モジュールを使うので、`index.html` を直接開くのではなく、サーバー経由で開いてください。）
 
+## PV（宣伝動画）の作り方
+
+実際のゲーム画面を 1/30 秒ずつ進めて撮り、鳴った効果音をそのまま記録してミックスします（縦 1080×1920・30fps・H.264 + AAC）。
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 &
+npm i --prefix pv-work @fontsource/dela-gothic-one @fontsource/m-plus-rounded-1c   # 字幕の書体（SIL OFL）
+node tools/make-pv.cjs          # pv-work/frames に撮る（30 分ほど）
+python3 tools/make-pv-mix.py    # pv-work/kachimori_pv.mp4
+```
+
+字幕は `tools/make-pv.cjs` の `CAPTIONS`、最後に出す URL は環境変数 `PV_URL_TEXT`、並べる順と BGM の大きさは `tools/make-pv-mix.py` の `ORDER`・`BGM_LEVEL` で変えられます。`PREVIEW=1` を付けると 10 コマに 1 枚だけ撮って一覧（`pv-work/preview_sheet.jpg`）を作るので、構図の確認が速くできます。`PV_ONLY=hook` のように場面の名前を付けると、その場面だけ撮りなおします（乱数を固定しているので、ほかの場面と同じ動きのまま差し替えられます）。
+
 ## ライセンス
 
 - three.js：MIT（`vendor/LICENSE.three`）
 - Rapier：Apache-2.0（`vendor/LICENSE.rapier`）
 - 効果音・BGM：mp4mp3「かなでる」で作成（サンプル音源なし、すべて計算で合成）
+- PV の字幕の書体：Dela Gothic One・M PLUS Rounded 1c（SIL Open Font License 1.1。リポジトリには含めず、作るときに npm から入れる）
