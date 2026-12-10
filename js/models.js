@@ -108,15 +108,23 @@ export function makeCoinMaterials(texSize = 512, palette = 'silver') {
 }
 
 /* ---------------- ドル箱 ---------------- */
-function roundedRect(hl, hw, r, nc, y) {
+// 角の丸い長方形の輪郭。まっすぐな辺も細かく分ける（長い辺 segL、短い辺 segW）：壁のたわみで曲げるため
+function roundedRect(hl, hw, r, nc, y, segL = 26, segW = 4) {
   const pts = [];
   const corners = [[hl - r, hw - r, 0], [-hl + r, hw - r, 1], [-hl + r, -hw + r, 2], [hl - r, -hw + r, 3]];
-  for (const [cx, cz, k] of corners) {
+  corners.forEach(([cx, cz, k], ci) => {
     for (let i = 0; i <= nc; i++) {
       const a = (k + i / nc) * (Math.PI / 2);
       pts.push(new THREE.Vector3(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r));
     }
-  }
+    // 次の角までのまっすぐな辺（角 0→1 と 2→3 が長い辺）
+    const [nx, nz, nk] = corners[(ci + 1) % 4];
+    const a1 = nk * (Math.PI / 2);
+    const from = pts[pts.length - 1];
+    const to = new THREE.Vector3(nx + Math.cos(a1) * r, y, nz + Math.sin(a1) * r);
+    const seg = k % 2 === 0 ? segL : segW;
+    for (let i = 1; i < seg; i++) pts.push(from.clone().lerp(to, i / seg));
+  });
   return pts;
 }
 
@@ -183,7 +191,48 @@ export const BOX_COLORS = {
   green: { label: '緑', color: 0x128a3a },
 };
 
-export function makeBoxMesh(colorKey = 'red') {
+/**
+ * ドル箱の長い壁のたわみ（見た目）。flex.uFlex に壁の板ごとの外への傾き（ラジアン、+z 側 6 枚・−z 側 6 枚）、
+ * flex.uFlexX に板の中心の x を入れると、底を軸に外へふくらむ。板の間はなめらかにつなぎ、四隅は動かない。
+ */
+export function makeBoxFlex(panels) {
+  return { uFlex: { value: new Float32Array(panels * 2) }, uFlexX: { value: new Float32Array(panels) }, panels };
+}
+function addBoxFlex(mat, flex) {
+  const n = flex.panels, H = (BOX.inL / 2).toFixed(3);
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFlex = flex.uFlex;
+    sh.uniforms.uFlexX = flex.uFlexX;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uFlex[${n * 2}];
+uniform float uFlexX[${n}];
+// 節：四隅（0）と板の中心。節の間は 3 次エルミート曲線でなめらかにつなぐ
+float bfX(int i) { return i <= 0 ? -${H} : (i >= ${n + 1} ? ${H} : uFlexX[clamp(i - 1, 0, ${n - 1})]); }
+float bfV(int i, int o) { return (i <= 0 || i >= ${n + 1}) ? 0.0 : uFlex[o + clamp(i - 1, 0, ${n - 1})]; }
+float boxFlexAngle(float x, int o) {
+  for (int i = 0; i <= ${n}; i++) {
+    float x0 = bfX(i), x1 = bfX(i + 1);
+    if (x > x1 && i < ${n}) continue;
+    float y0 = bfV(i, o), y1 = bfV(i + 1, o), h = max(x1 - x0, 1e-3);
+    float m0 = i == 0 ? (y1 - y0) / h : (y1 - bfV(i - 1, o)) / (x1 - bfX(i - 1));
+    float m1 = i == ${n} ? (y1 - y0) / h : (bfV(i + 2, o) - y0) / (bfX(i + 2) - x0);
+    float t = clamp((x - x0) / h, 0.0, 1.0), t2 = t * t, t3 = t2 * t;
+    return max(0.0, (2.0 * t3 - 3.0 * t2 + 1.0) * y0 + (t3 - 2.0 * t2 + t) * h * m0 + (3.0 * t2 - 2.0 * t3) * y1 + (t3 - t2) * h * m1);
+  }
+  return 0.0;
+}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+{
+  float sz = transformed.z >= 0.0 ? 1.0 : -1.0;
+  float th = boxFlexAngle(transformed.x, sz > 0.0 ? 0 : ${n});
+  transformed.z += sz * th * clamp(transformed.y, 0.0, ${(BOX.depth + 0.5).toFixed(2)}) * smoothstep(3.0, 5.6, abs(transformed.z));
+}`);
+  };
+  mat.customProgramCacheKey = () => 'box-flex';
+}
+
+export function makeBoxMesh(colorKey = 'red', flex = null) {
   const B = BOX;
   const nc = 6;
   const b = new Builder();
@@ -258,6 +307,7 @@ export function makeBoxMesh(colorKey = 'red') {
     envMapIntensity: 1.0,
     side: THREE.DoubleSide,
   });
+  if (flex) addBoxFlex(mat, flex);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;

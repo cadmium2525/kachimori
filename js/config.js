@@ -57,6 +57,16 @@ export const TONTON = { slipTime: 0.16, slipFriction: 0.08, max: 110 };
 // radius・below・free：押されてずれることのある、まわりのメダルの範囲（cm）と上限の枚数
 export const PRESS = { force: 20, grip: 0.8, hold: 6, edge: 0.6, maxPen: 0.02, maxSpeed: 6, maxTime: 1.5, pad: 0.9, squish: 0.15, maxDepth: 3, radius: 2.8, below: 2.6, free: 30, delay: 0.18 };
 
+// ドル箱の長い壁のたわみ。壁を panels 枚の板に分け、底の縁を軸に、ばねで外へ傾けられるようにする。
+// k：まん中の板のばね（dyn·cm/rad）。ポリプロピレン（約 1.5GPa）・厚さ 2mm の壁と、上端のつば（梁になる）から見積もって、
+// てっぺんを 1N（メダル 15 枚ぶんの重さ）で押すと約 1mm 開く。角に近い板ほど硬い（端の壁に支えられる）。
+// damping：減衰比。hz：板の固有振動数。本物の板（約 100Hz）は物理の 1 コマ（180Hz）で追えず、触れたメダルと
+// いっしょに震えて開きっぱなしになるので、見かけの重さを足してゆっくり動かす（落ちたメダルの衝撃でも開きにくくなる）
+// lateral・zone：固まった山が壁を横に押す力（土圧）。下向きの重さの lateral 倍が横に働き、壁から zone（cm）以内の柱の重さで押す
+// maxTop：てっぺんが外へ開く上限（cm）。density：板の密度（g/cm³）
+// slack：固まったメダルが壁にこれ（cm）までめり込んでいるのは、壁を押し開いているとみなさない
+export const FLEX = { panels: 6, k: 4e7, damping: 1, hz: 20, lateral: 0.4, zone: 3, maxTop: 0.45, density: 0.9, slack: 0.04 };
+
 export const COUNTER_POS = { x: 40, z: -2 };
 
 export const RANKS = [

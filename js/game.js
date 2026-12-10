@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON, PRESS } from './config.js';
+import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON, PRESS, FLEX } from './config.js';
 import { audio } from './audio.js';
-import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
+import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeBoxFlex, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
 import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
 
 // すき間探しで試すずらし方（ころの向き, 横）[cm]
@@ -18,6 +18,13 @@ const _s = new THREE.Vector3(1, 1, 1);
 const _v = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _ZERO = { x: 0, y: 0, z: 0 };
+// 当たり判定のグループ（上 16 ビット：自分の属するグループ、下 16 ビット：当たる相手）。
+// メダルは何とでも当たる。箱・台と、たわむ壁の板は、メダルとだけ当たる（板が箱の底や台に引っかからないように）
+const GROUP_BOX = (0x0002 << 16) | 0xffff;
+const GROUP_PANEL = (0x0004 << 16) | 0x0001;
+// 固定したメダルは壁の板とは当たらない（板が固定したメダルとの接触を毎回計算すると重い）。
+// 代わりに、固定したメダルより内側へは板が戻らないよう、板の関節に「止め」をつける（updatePanelHolds）
+const GROUP_FROZEN = (0x0008 << 16) | (0xffff & ~0x0004);
 const NEIGHBORS8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const _c = new THREE.Color();
 
@@ -93,7 +100,8 @@ export class Game {
     // ドル箱
     this.boxGroup = new THREE.Group();
     scene.add(this.boxGroup);
-    this.boxMesh = makeBoxMesh(this.boxColor);
+    this.boxFlex = makeBoxFlex(FLEX.panels);
+    this.boxMesh = makeBoxMesh(this.boxColor, this.boxFlex);
     this.boxGroup.add(this.boxMesh);
 
     // 固定されたメダル（箱と一緒に動く）と、動いているメダル
@@ -143,7 +151,7 @@ export class Game {
     localStorage.setItem('km_boxcolor', key);
     this.boxGroup.remove(this.boxMesh);
     this.boxMesh.geometry.dispose();
-    this.boxMesh = makeBoxMesh(key);
+    this.boxMesh = makeBoxMesh(key, this.boxFlex);
     this.boxGroup.add(this.boxMesh);
   }
 
@@ -166,7 +174,7 @@ export class Game {
     this.eq = new R.EventQueue(true);
 
     const table = world.createRigidBody(R.RigidBodyDesc.fixed());
-    this.tableCol = world.createCollider(R.ColliderDesc.cuboid(300, 1, 300).setTranslation(0, TABLE_Y - 1, 0).setFriction(0.5), table);
+    this.tableCol = world.createCollider(R.ColliderDesc.cuboid(300, 1, 300).setTranslation(0, TABLE_Y - 1, 0).setFriction(0.5).setCollisionGroups(GROUP_BOX), table);
 
     this.boxBody = world.createRigidBody(R.RigidBodyDesc.fixed());
     this.boxHandles = new Set();
@@ -176,7 +184,7 @@ export class Game {
 
   buildBoxColliders() {
     const R = this.R, B = BOX, w = this.world, body = this.boxBody;
-    const add = (desc) => { const c = w.createCollider(desc.setFriction(B.friction).setRestitution(0.05), body); this.boxHandles.add(c.handle); };
+    const add = (desc, to = body) => { const c = w.createCollider(desc.setFriction(B.friction).setRestitution(0.05).setCollisionGroups(to === body ? GROUP_BOX : GROUP_PANEL), to); this.boxHandles.add(c.handle); };
     const quat = (ax, ay, az, a) => { const s = Math.sin(a / 2); return { x: ax * s, y: ay * s, z: az * s, w: Math.cos(a / 2) }; };
     // 底
     add(R.ColliderDesc.cuboid(B.botL / 2 + B.wall + 0.5, B.floor / 2, B.botW / 2 + B.wall + 0.5).setTranslation(0, -B.floor / 2, 0));
@@ -187,11 +195,39 @@ export class Game {
       const nx = s * Math.cos(aL), ny = -Math.sin(aL);
       add(R.ColliderDesc.cuboid(B.wall / 2, sL / 2, B.inW / 2 + B.wall + 0.6).setTranslation(mx + (nx * B.wall) / 2, my + (ny * B.wall) / 2, 0).setRotation(quat(0, 0, 1, -s * aL)));
     }
+    // 長い壁（テーパー）：たわむように FLEX.panels 枚の板に分け、底の縁を軸にばねで箱につなぐ
     const aW = Math.atan2((B.inW - B.botW) / 2, B.depth), sW = B.depth / Math.cos(aW);
+    const NP = FLEX.panels, L0 = B.inL / 2 + B.wall + 0.6, seg = (2 * L0) / NP;
+    const thMax = FLEX.maxTop / B.depth;
+    this.panels = [];
     for (const s of [1, -1]) {
       const mz = (s * (B.botW + B.inW)) / 4, my = B.depth / 2;
       const nz = s * Math.cos(aW), ny = -Math.sin(aW);
-      add(R.ColliderDesc.cuboid(B.inL / 2 + B.wall + 0.6, sW / 2, B.wall / 2).setTranslation(0, my + (ny * B.wall) / 2, mz + (nz * B.wall) / 2).setRotation(quat(1, 0, 0, s * aW)));
+      for (let i = 0; i < NP; i++) {
+        const xa = -L0 + i * seg, xb = xa + seg, xc = (xa + xb) / 2;
+        const pb = w.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(true).setGravityScale(0));
+        // 板どうしは少し重ねる（すき間にメダルの縁が引っかからないように）
+        add(R.ColliderDesc.cuboid(seg / 2 + 0.05, sW / 2, B.wall / 2).setDensity(FLEX.density).setTranslation(xc, my + (ny * B.wall) / 2, mz + (nz * B.wall) / 2).setRotation(quat(1, 0, 0, s * aW)), pb);
+        // 上端のつば（板といっしょに動く）
+        const fa = Math.max(xa, -B.inL / 2), fb = Math.min(xb, B.inL / 2);
+        if (fb > fa) add(R.ColliderDesc.cuboid((fb - fa) / 2, B.flangeT / 2, B.flange / 2).setDensity(FLEX.density).setTranslation((fa + fb) / 2, B.depth - B.flangeT / 2, s * (B.inW / 2 + B.flange / 2)), pb);
+        // 角に近いほど、端の壁に支えられて硬い
+        const u = Math.min(1, Math.abs(xc) / (B.inL / 2));
+        const k = FLEX.k / (0.25 + 0.75 * Math.cos((u * Math.PI) / 2) ** 2);
+        // 板の固有振動数を FLEX.hz に下げる重さ（見かけの重さ。自分の重さでは傾かない）
+        const I = k / (2 * Math.PI * FLEX.hz) ** 2;
+        pb.setAdditionalMass(Math.max(0, (3 * I) / (B.depth * B.depth) - pb.mass()), true);
+        const hinge = { x: xc, y: 0, z: (s * B.botW) / 2 };
+        const j = w.createImpulseJoint(R.JointData.revolute(hinge, hinge, { x: 1, y: 0, z: 0 }), body, pb, true);
+        j.setContactsEnabled(false);
+        j.configureMotorModel(R.MotorModel.ForceBased);
+        const c = FLEX.damping * 2 * Math.sqrt(k * I);
+        j.configureMotorPosition(0, k, c);
+        // x 軸まわりに +θ で +z 側へ開く。外へだけ開く（内へは中のメダルが支える）
+        if (s > 0) j.setLimits(0, thMax); else j.setLimits(-thMax, 0);
+        this.panels.push({ body: pb, joint: j, side: s, xc, k, c, hold: 0, rest: 0 });
+        this.boxFlex.uFlexX.value[i] = xc;
+      }
     }
     // 四隅の丸み（面取り）
     const r = B.cornerR;
@@ -201,11 +237,119 @@ export class Game {
       const mx = cx + (sx * r) / Math.SQRT2, mz = cz + (sz * r) / Math.SQRT2;
       add(R.ColliderDesc.cuboid(0.5, B.depth / 2, 0.5).setTranslation(mx + (sx * 0.5) / Math.SQRT2, B.depth / 2, mz + (sz * 0.5) / Math.SQRT2).setRotation(quat(0, 1, 0, Math.PI / 4)));
     }
-    // 上端のつば
+    // 上端のつば（短い辺＝持ち手。長い辺のつばは壁の板についている）
     for (const s of [1, -1]) {
       add(R.ColliderDesc.cuboid(B.flangeEnd / 2, B.flangeT / 2, B.inW / 2 + B.flange).setTranslation(s * (B.inL / 2 + B.flangeEnd / 2), B.depth - B.flangeT / 2, 0));
-      add(R.ColliderDesc.cuboid(B.inL / 2, B.flangeT / 2, B.flange / 2).setTranslation(0, B.depth - B.flangeT / 2, s * (B.inW / 2 + B.flange / 2)));
     }
+  }
+
+  /** 壁の板が外へ開いている角度（ラジアン、外向きが +） */
+  panelAngle(p) {
+    const r = p.body.rotation();
+    const q = _q.set(r.x, r.y, r.z, r.w).premultiply(this.boxQinv);
+    return p.side * 2 * Math.atan2(q.x, q.w);
+  }
+
+  /**
+   * 壁の板は、近くで動いているメダルがなく、板も止まっていれば眠らせる（固定したメダルとの接触の計算を省く）。
+   * 動いているメダルが触れれば、物理エンジンが自動で起こす。箱を傾けている間は起きたまま。
+   */
+  sleepPanels() {
+    if (this.boxBody.bodyType() !== this.R.RigidBodyType.Fixed) return;
+    const near = new Array(this.panels.length).fill(false);
+    const seg = this.panels.length > 1 ? Math.abs(this.panels[1].xc - this.panels[0].xc) : BOX.inL;
+    for (const c of this.dyn) {
+      if (c.spilled) continue;
+      const t = c.body.translation();
+      _v.set(t.x, t.y, t.z).applyMatrix4(this.boxInv);
+      if (Math.abs(_v.z) < BOX.inW / 2 - 3) continue;
+      this.panels.forEach((p, i) => { if (p.side * _v.z > 0 && Math.abs(_v.x - p.xc) < seg / 2 + 3) near[i] = true; });
+    }
+    this.panels.forEach((p, i) => {
+      if (near[i] || p.body.isSleeping()) return;
+      const w = p.body.angvel();
+      if (Math.hypot(w.x, w.y, w.z) < 0.02) p.body.sleep();
+    });
+  }
+
+  /**
+   * 固定したメダルが壁の板より外へはみ出さないよう、板ごとに「これより内側へは戻れない角度」を関節の止めにする。
+   * 固定したメダルは動かないので、板を押し返されても内へ戻れない（実物でも、詰まったメダルが壁を押し広げたまま支える）。
+   */
+  updatePanelHolds() {
+    this.holdDirty = false;
+    const B = BOX, n = this.panels.length;
+    if (!n) return;
+    const holds = new Array(n).fill(0);
+    const load = new Array(n).fill(0); // 固まった山が壁を押す力のモーメント（Σ y²）
+    const seg = n / 2 > 1 ? Math.abs(this.panels[1].xc - this.panels[0].xc) : B.inL;
+    const tanW = (B.inW - B.botW) / 2 / B.depth;
+    const thMax = FLEX.maxTop / B.depth;
+    const sp = new THREE.Vector3();
+    for (const c of this.frozen) {
+      const p = c.local.p;
+      const s = p.z > 0 ? 1 : -1;
+      // 山の重さで壁を横に押す力（土圧）：壁から FLEX.zone 以内の柱にあるメダル 1 枚が、
+      // その高さより下の壁を K·mg/(zone·長さ) の圧力で押す → ちょうつがいまわりのモーメントは K·mg·y²/(2·zone)
+      const yc = Math.min(Math.max(p.y, 0), B.depth);
+      const dw = B.botW / 2 + tanW * yc - s * p.z;
+      if (dw < FLEX.zone) {
+        let bi = -1, bd = 1e9;
+        this.panels.forEach((pn, i) => { const d = Math.abs(p.x - pn.xc); if (pn.side === s && d < bd) { bd = d; bi = i; } });
+        if (bi >= 0) load[bi] += yc * yc;
+      }
+      if (Math.abs(p.z) < B.botW / 2 - COIN.R - 0.3) continue;
+      // 壁の向きにいちばん出っぱった所（円板の縁）
+      const a = _d.set(0, 1, 0).applyQuaternion(c.local.q);
+      const ad = a.z * s;
+      let ux = -a.x * ad, uy = -a.y * ad, uz = s - a.z * ad;
+      const ul = Math.hypot(ux, uy, uz);
+      if (ul > 1e-4) { ux /= ul; uy /= ul; uz /= ul; } else { ux = uy = uz = 0; }
+      const k = COIN.HT * Math.sign(ad);
+      sp.set(p.x + COIN.R * ux + k * a.x, p.y + COIN.R * uy + k * a.y, p.z + COIN.R * uz + k * a.z);
+      // 接触のやわらかさで 0.数mm めり込んで固まったものは数えない（数えると、
+      // ちょうつがいに近い下の段のわずかなめり込みが大きな角度になって、壁が開きっぱなしになる）
+      const prot = s * sp.z - (B.botW / 2 + tanW * Math.max(0, sp.y)) - FLEX.slack;
+      if (prot <= 0) continue;
+      const th = prot / Math.max(1.5, sp.y);
+      this.panels.forEach((pn, i) => { if (pn.side === s && Math.abs(sp.x - pn.xc) < seg / 2 + 0.3 && th > holds[i]) holds[i] = th; });
+    }
+    const m = (FLEX.lateral * this.coinMass * PHYS.gravity) / (2 * FLEX.zone);
+    this.panels.forEach((pn, i) => {
+      // 山に押されて落ち着く角度（ばねの戻る先）
+      const rest = Math.min((m * load[i]) / pn.k, thMax);
+      if (Math.abs(rest - pn.rest) > 1e-5) {
+        pn.rest = rest;
+        pn.joint.configureMotorPosition(pn.side * rest, pn.k, pn.c);
+        pn.body.wakeUp();
+      }
+      const h = Math.min(holds[i], thMax);
+      if (Math.abs(h - pn.hold) < 1e-5) return;
+      pn.hold = h;
+      if (pn.side > 0) pn.joint.setLimits(h, thMax);
+      else pn.joint.setLimits(-thMax, -h);
+      pn.body.wakeUp();
+    });
+  }
+
+  /** 壁の板を、まっすぐな元の位置に戻す */
+  resetPanels() {
+    for (const p of this.panels) {
+      p.body.setTranslation(this.boxPos, true);
+      p.body.setRotation(this.boxQuat, true);
+      p.body.setLinvel(_ZERO, true);
+      p.body.setAngvel(_ZERO, true);
+    }
+    // 止めも外す（まっすぐから開く上限まで）
+    const thMax = FLEX.maxTop / BOX.depth;
+    for (const pn of this.panels) {
+      pn.hold = 0;
+      pn.rest = 0;
+      pn.joint.configureMotorPosition(0, pn.k, pn.c);
+      if (pn.side > 0) pn.joint.setLimits(0, thMax);
+      else pn.joint.setLimits(-thMax, 0);
+    }
+    this.holdDirty = false;
   }
 
   coinDesc() {
@@ -226,6 +370,10 @@ export class Game {
     if (this.boxBody.bodyType() !== this.R.RigidBodyType.Fixed) this.boxBody.setBodyType(this.R.RigidBodyType.Fixed, true);
     this.boxBody.setTranslation({ x: 0, y: 0, z: 0 }, true);
     this.boxBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    this.boxQinv = new THREE.Quaternion();
+    this.boxPos = new THREE.Vector3();
+    this.boxQuat = new THREE.Quaternion();
+    this.resetPanels();
     this.coins = [];
     this.dyn = [];
     this.frozen = [];
@@ -345,6 +493,7 @@ export class Game {
         b.setNextKinematicTranslation(this.boxPos);
         b.setNextKinematicRotation(this.boxQuat);
       }
+      for (const p of this.panels) p.body.wakeUp();
       this.boxMoving = 0.25;
     } else if (this.boxMoving > 0) {
       this.boxMoving -= dt;
@@ -692,7 +841,8 @@ export class Game {
     this.world.removeRigidBody(coin.body);
     coin.body = null;
     const ch = this.chunkFor();
-    coin.collider = this.world.createCollider(this.coinDesc().setTranslation(p.x, p.y, p.z).setRotation(q), ch.body);
+    coin.collider = this.world.createCollider(this.coinDesc().setTranslation(p.x, p.y, p.z).setRotation(q).setCollisionGroups(GROUP_FROZEN), ch.body);
+    if (Math.abs(p.z) > BOX.botW / 2 - FLEX.zone) this.holdDirty = true; // 壁の止め・山の押す力を数え直す
     coin.chunk = ch;
     ch.n++;
     this.byHandle.set(coin.collider.handle, coin);
@@ -705,6 +855,7 @@ export class Game {
     const R = this.R;
     this.byHandle.delete(coin.collider.handle);
     this.world.removeCollider(coin.collider, false);
+    if (Math.abs(coin.local.p.z) > BOX.botW / 2 - FLEX.zone) this.holdDirty = true;
     if (coin.chunk) coin.chunk.n--;
     coin.chunk = null;
     const p = coin.local.p.clone().applyMatrix4(this.boxMatrix);
@@ -915,6 +1066,7 @@ export class Game {
     const t0 = performance.now();
     this.acc += dt * this.slowmo;
     let n = 0;
+    if (this.holdDirty) this.updatePanelHolds();
     while (this.acc >= PHYS.dt && n < PHYS.maxSubsteps) {
       this.stepTilt(PHYS.dt);
       if (this.press) this.stepPress(PHYS.dt);
@@ -1034,6 +1186,7 @@ export class Game {
     this.dynMesh.count = dyn.length;
     this.dynMesh.instanceMatrix.needsUpdate = true;
     for (const c of toFreeze) this.freeze(c);
+    this.sleepPanels();
     // 固定で並びが変わったので書き直す
     if (toFreeze.length) {
       for (let i = 0; i < dyn.length; i++) {
@@ -1057,6 +1210,9 @@ export class Game {
     this.boxGroup.position.copy(this.boxPos);
     this.boxGroup.position.y += bump;
     this.boxGroup.quaternion.copy(this.boxQuat);
+    // 壁のたわみ（見た目）
+    const f = this.boxFlex.uFlex.value;
+    this.panels.forEach((p, i) => { f[i] = Math.max(0, this.panelAngle(p)); });
   }
 
   get inBox() {
