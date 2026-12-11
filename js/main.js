@@ -754,10 +754,6 @@ game.onWarn = () => {
   audio.play('slide', { gain: 0.75, rate: 0.95 + Math.random() * 0.1 });
   audio.play('creak', { gain: 0.45, rate: 0.75 });
   haptics.buzz([30, 40, 30]);
-  const fx = $('warnFx');
-  fx.classList.remove('on');
-  void fx.offsetWidth;
-  fx.classList.add('on');
   if (warnHints < 2) { warnHints++; showHint('崩れそう！ 山のすそからメダルがすべり出しています', 2500); }
 };
 
