@@ -30,6 +30,7 @@ export function takeSnapshot(game) {
   r.setSize(size.x, size.y, false);
   game.hand.visible = handVis;
   game.fingerGroup.visible = fingVis;
+  r.render(game.scene, game.camera); // 大きさを戻すと絵が消えるので描き直す（一瞬まっ黒にならないように）
   return url;
 }
 

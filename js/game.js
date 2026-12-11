@@ -209,11 +209,14 @@ export class Game {
   }
 
   resize(w, h) {
+    // canvas の大きさを入れ直すと、同じ大きさでも描いた絵が消えて一瞬まっ黒になるので、変わらないときは何もしない
+    if (w === this.viewW && h === this.viewH) return false;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.viewW = w;
     this.viewH = h;
+    return true;
   }
 
   /* ================= 物理 ================= */

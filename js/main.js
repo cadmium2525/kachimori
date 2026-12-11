@@ -121,10 +121,13 @@ function updateCamera(dt) {
   c.lookAt(cam.target);
 }
 
+let ready = false; // メインループが動きだしたら true（それまでは描き直さない）
 function resize() {
   const r = ui.stage.getBoundingClientRect();
-  game.resize(Math.max(1, Math.round(r.width)), Math.max(1, Math.round(r.height)));
+  const changed = game.resize(Math.max(1, Math.round(r.width)), Math.max(1, Math.round(r.height)));
   if (!cam.user && (state === 'play' || state === 'title')) applyPreset(cam.preset);
+  // 大きさを変えると canvas の絵が消えるので、すぐ描き直す（次のコマまで一瞬まっ黒になるのを防ぐ）
+  if (changed && ready) game.render();
 }
 new ResizeObserver(resize).observe(ui.stage);
 resize();
@@ -825,12 +828,13 @@ function frame(now) {
   const sunT = state === 'ending' || state === 'result' ? new THREE.Vector3(20, 0, 0) : new THREE.Vector3(0, 0, 0);
   game.sun.target.position.lerp(sunT, Math.min(1, dt * 2));
   game.sun.position.set(game.sun.target.position.x - 14, 46, 22);
+  quality.sample(rawDt, state === 'play' || state === 'title'); // 解像度を変えるので描く前に
   game.render();
-  quality.sample(rawDt, state === 'play' || state === 'title');
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 1) { window.__fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
   requestAnimationFrame(frame);
 }
+ready = true;
 requestAnimationFrame(frame);
 
 // デバッグ・テスト用
