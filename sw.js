@@ -4,7 +4,7 @@
  * 通信できるときは毎回新しい物を取りに行く（更新がすぐ届くように）。取れたらしまい直す。
  * ファイルを足したら PRECACHE にも足して、VERSION を上げる。
  */
-const VERSION = 'kachimori-v1';
+const VERSION = 'kachimori-v2';
 const PRECACHE = [
   './',
   'index.html',
@@ -71,7 +71,8 @@ const PRECACHE = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  // ブラウザが覚えている古いファイルではなく、サーバーの最新をしまう
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -99,7 +100,9 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
     try {
-      const net = fetch(req);
+      // GitHub Pages はファイルを 10 分ブラウザに覚えさせるので、毎回サーバーに新しいか確かめる（変わっていなければ 304 で軽い）
+      // （ページを開く要求は、そのままでは設定を足せないので URL で取りなおす）
+      const net = fetch(nav ? req.url : req, { cache: 'no-cache' });
       const res = await (nav ? withTimeout(net, 4000) : net);
       if (res && res.ok && res.type === 'basic') cache.put(req, res.clone());
       return res;
