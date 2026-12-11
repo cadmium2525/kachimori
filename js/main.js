@@ -23,7 +23,8 @@ let lastTouchEnd = 0;
 document.addEventListener('touchend', (e) => {
   const now = performance.now();
   const t = e.target;
-  if (now - lastTouchEnd < 350 && t instanceof Element && !t.closest('#c, input')) {
+  // （.sheet の中は除く：iPhone で、続けてはじいてスクロールするときの勢いが止まらないように。拡大は CSS の touch-action で止まる）
+  if (now - lastTouchEnd < 350 && t instanceof Element && !t.closest('#c, input, .sheet')) {
     e.preventDefault();
     const b = t.closest('button');
     if (b && !b.disabled) b.click();
@@ -537,6 +538,7 @@ function swatch(parent, { on, locked, bg, title, pick, kind, key }) {
     if (locked) { $('lockMsg').textContent = `${title}：${locked}`; audio.play('click', { gain: 0.2, rate: 0.7 }); return; }
     $('lockMsg').textContent = '';
     pick();
+    game.render(); // メニューを開いている間は描かないので、選んだ色をすぐ見せるためにここで 1 回描く
     audio.play('click', { gain: 0.3 });
     renderMenu();
   });
@@ -570,6 +572,7 @@ $('vibToggle').addEventListener('click', () => { haptics.set(!haptics.on); hapti
 $('qualityBtn').addEventListener('click', () => {
   const keys = Object.keys(QUALITY_MODES);
   quality.setMode(keys[(keys.indexOf(quality.mode) + 1) % keys.length]);
+  game.render(); // 解像度を変えると絵が消える。メニューの間は描かないので、ここで描き直す
   renderMenu();
 });
 $('sfxToggle').addEventListener('click', () => { audio.setSfx(!audio.sfxOn); renderMenu(); });
@@ -761,10 +764,17 @@ game.onWarn = () => {
 /* ================= メインループ ================= */
 let last = performance.now();
 let fpsAcc = 0, fpsN = 0;
+const helpEl = document.getElementById('help'), menuEl = document.getElementById('menu');
 function frame(now) {
   const rawDt = Math.min(0.1, (now - last) / 1000);
   const dt = Math.min(0.05, rawDt);
   last = now;
+  // 遊び方・メニューを開いている間は、後ろの 3D は描かない（最後の絵がそのまま見える）。
+  // 描き続けるとスマホでは画面の処理が手いっぱいになり、遊び方のスクロールがひっかかる
+  if (!helpEl.classList.contains('hidden') || !menuEl.classList.contains('hidden')) {
+    requestAnimationFrame(frame);
+    return;
+  }
   if (state === 'title') {
     cam.goal.az += dt * 0.08;
   } else if (state === 'play') {

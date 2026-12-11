@@ -116,7 +116,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .best-line { color: var(--dim); font-size: 13px; margin: 4px 0 0; }
 .best-line b { color: #ffe27a; }
 
-.sheet { background: #1d1528; border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; max-width: 520px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,0.6); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.sheet { background: #1d1528; border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; max-width: 520px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,0.6); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .sheet.small { max-width: 360px; display: flex; flex-direction: column; gap: 10px; }
 .sheet h2 { margin: 0 0 10px; font-size: 20px; }
 .sheet h3 { margin: 14px 0 6px; font-size: 15px; color: #ffe27a; }
