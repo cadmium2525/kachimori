@@ -400,7 +400,8 @@ $('dailyBtn').addEventListener('click', () => { beginAudio(); startGame('daily')
 /** しばりに合わせて操作パネルを変える */
 function applyRulesUI() {
   const daily = mode === 'daily';
-  document.body.classList.toggle('daily', daily);
+  // （「daily」だけだと、タイトルの今日のチャレンジボタンの見た目 .daily がページ全体に付いてしまう）
+  document.body.classList.toggle('mode-daily', daily);
   $('hudMode').classList.toggle('hidden', !daily);
   $('hudMode').textContent = daily ? `デイリー #${rules.no}　${rules.label}` : '';
   $('best').textContent = (daily ? dailyStatus(rules.key).best : best).toLocaleString('ja-JP');

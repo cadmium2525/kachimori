@@ -162,7 +162,7 @@ body.touch .keys .pc, body:not(.touch) .keys .sp { display: none; }
 
 /* ---- デイリー・操作ガイド・評価・きせかえ ---- */
 .hud-mode { font-size: 12px; color: #ffe27a; font-weight: 800; background: rgba(120, 10, 40, 0.6); border: 1px solid rgba(255, 120, 140, 0.5); padding: 3px 10px; border-radius: 99px; max-width: calc(100vw - 130px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.daily .hud-supply { display: none; }
+body.mode-daily .hud-supply { display: none; }
 #pinchMax { color: var(--dim); font-weight: 400; }
 #pinchMax:empty { display: none; }
 
