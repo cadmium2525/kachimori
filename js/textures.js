@@ -65,6 +65,15 @@ function normalFromHeight(h, w, hh, strength, wrapX = false) {
  * メダルの面：高さマップ（ふちの盛り上がり・文字・星）を描き、
  * そこから法線・色（くぼみに汚れ）・粗さ（出っぱりは磨かれてつるつる）を作る。
  */
+// メダルの色。base：磨かれた所、dirt：くぼみの汚れ、edge：側面
+export const MEDAL_PALETTES = {
+  silver: { label: '銀', base: [0.86, 0.86, 0.84], dirt: [0.42, 0.4, 0.37], edge: 0xd6d6d2 },
+  bronze: { label: '銅', base: [0.8, 0.52, 0.34], dirt: [0.34, 0.2, 0.12], edge: 0xc68e66 },
+  gold: { label: '金', base: [0.86, 0.7, 0.38], dirt: [0.42, 0.3, 0.14], edge: 0xd8b46a },
+  gunmetal: { label: '黒', base: [0.36, 0.37, 0.4], dirt: [0.12, 0.12, 0.13], edge: 0x5a5c62 },
+  rose: { label: 'ローズ', base: [0.92, 0.68, 0.62], dirt: [0.46, 0.28, 0.25], edge: 0xe6a99c },
+};
+
 export function makeCoinFaceTextures(S = 512, palette = 'silver') {
   const c = canvas(S);
   const g = c.getContext('2d');
@@ -147,8 +156,9 @@ export function makeCoinFaceTextures(S = 512, palette = 'silver') {
   const orm = canvas(S);
   const go = orm.getContext('2d');
   const io = go.createImageData(S, S);
-  const base = palette === 'gold' ? [0.86, 0.7, 0.38] : [0.86, 0.86, 0.84];
-  const dirt = palette === 'gold' ? [0.42, 0.3, 0.14] : [0.42, 0.4, 0.37];
+  const pal = MEDAL_PALETTES[palette] || MEDAL_PALETTES.silver;
+  const base = pal.base;
+  const dirt = pal.dirt;
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       const i = y * S + x;

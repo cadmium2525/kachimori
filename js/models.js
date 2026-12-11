@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { COIN, BOX, TABLE_Y, COUNTER_POS } from './config.js';
-import { makeCoinFaceTextures, makeCoinEdgeTextures, draw7seg } from './textures.js';
+import { makeCoinFaceTextures, makeCoinEdgeTextures, draw7seg, MEDAL_PALETTES } from './textures.js';
 
 /* ---------------- 共通：三角形の向きをそろえる ---------------- */
 function fixWinding(pos, idx, wantFn) {
@@ -97,7 +97,7 @@ export function makeCoinMaterials(texSize = 512, palette = 'silver') {
     envMapIntensity: 1.15,
   });
   const edgeMat = new THREE.MeshStandardMaterial({
-    color: palette === 'gold' ? 0xd8b46a : 0xd6d6d2,
+    color: (MEDAL_PALETTES[palette] || MEDAL_PALETTES.silver).edge,
     normalMap: e.normalMap,
     normalScale: new THREE.Vector2(0.8, 0.8),
     roughness: 0.32,
@@ -189,6 +189,12 @@ export const BOX_COLORS = {
   black: { label: '黒', color: 0x1c1c20 },
   yellow: { label: '黄', color: 0xf0b000 },
   green: { label: '緑', color: 0x128a3a },
+  pink: { label: 'ピンク', color: 0xe8508f },
+  white: { label: '白', color: 0xeeeeea },
+  // 半透明のクリア（中のメダルが壁ごしに見える）
+  clear: { label: 'クリア', color: 0xbfe4f2, swatch: 'linear-gradient(135deg, #e8f7ff, #8fc7dc 55%, #dff3fb)', mat: { transparent: true, opacity: 0.38, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false } },
+  // 金メッキ
+  gold: { label: '金', color: 0xe2b33c, swatch: 'linear-gradient(135deg, #fff3b0, #d49a1a 50%, #fff0a0 70%, #a86e00)', mat: { metalness: 1, roughness: 0.22, clearcoat: 0.6, clearcoatRoughness: 0.1, envMapIntensity: 1.3 } },
 };
 
 /**
@@ -200,6 +206,8 @@ export function makeBoxFlex(panels) {
 }
 function addBoxFlex(mat, flex) {
   const n = flex.panels, H = (BOX.inL / 2).toFixed(3);
+  // 壁の板が動く範囲（底の端の少し内側から外）：箱の幅で変わる
+  const z0 = (BOX.botW / 2 - 2.9).toFixed(2), z1 = (BOX.botW / 2 - 0.3).toFixed(2), D = (BOX.depth + 0.5).toFixed(2);
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uFlex = flex.uFlex;
     sh.uniforms.uFlexX = flex.uFlexX;
@@ -226,10 +234,10 @@ float boxFlexAngle(float x, int o) {
 {
   float sz = transformed.z >= 0.0 ? 1.0 : -1.0;
   float th = boxFlexAngle(transformed.x, sz > 0.0 ? 0 : ${n});
-  transformed.z += sz * th * clamp(transformed.y, 0.0, ${(BOX.depth + 0.5).toFixed(2)}) * smoothstep(3.0, 5.6, abs(transformed.z));
+  transformed.z += sz * th * clamp(transformed.y, 0.0, ${D}) * smoothstep(${z0}, ${z1}, abs(transformed.z));
 }`);
   };
-  mat.customProgramCacheKey = () => 'box-flex';
+  mat.customProgramCacheKey = () => `box-flex-${H}-${z0}-${D}`;
 }
 
 export function makeBoxMesh(colorKey = 'red', flex = null) {
@@ -264,7 +272,7 @@ export function makeBoxMesh(colorKey = 'red', flex = null) {
   const ribH = B.depth - B.flangeT + B.floor - 0.1;
   for (const sx of [-1, 1]) {
     for (let i = -3; i <= 3; i++) {
-      if (i === 0) continue;
+      if (i === 0 || Math.abs(i * 3.2) > B.botL / 2 - 1.2) continue;
       const g = new THREE.BoxGeometry(0.22, ribH, 0.28);
       const yMid = (B.depth - B.flangeT - B.floor) / 2;
       const t = (yMid + B.floor) / (B.depth - B.flangeT + B.floor);
@@ -298,19 +306,22 @@ export function makeBoxMesh(colorKey = 'red', flex = null) {
   }
 
   const geo = b.build();
+  const look = BOX_COLORS[colorKey] || BOX_COLORS.red;
   const mat = new THREE.MeshPhysicalMaterial({
-    color: BOX_COLORS[colorKey]?.color ?? BOX_COLORS.red.color,
+    color: look.color,
     roughness: 0.5,
     metalness: 0,
     clearcoat: 0.7,
     clearcoatRoughness: 0.12,
     envMapIntensity: 1.0,
     side: THREE.DoubleSide,
+    ...(look.mat || {}),
   });
   if (flex) addBoxFlex(mat, flex);
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
+  mesh.castShadow = !look.mat?.transparent; // 透明な箱は影を落とさない（中のメダルの影は落ちる）
   mesh.receiveShadow = true;
+  if (look.mat?.transparent) mesh.renderOrder = 2; // 中のメダルを描いてから重ねる
   return mesh;
 }
 

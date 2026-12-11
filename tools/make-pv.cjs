@@ -6,6 +6,7 @@
 //   node tools/make-pv.cjs                          → pv-work/frames/<場面>/*.jpg と pv-work/clips.json
 //   PREVIEW=1 node tools/make-pv.cjs                → 10 コマに 1 枚だけ撮る（構図の確認用）
 //   python3 tools/make-pv-mix.py                    → pv-work/kachimori_pv.mp4
+//   PV_ONLY=none PV_OG=1 node tools/make-pv.cjs     → pv-work/og-*.png（URL を貼ったときのカード画像 1200×630 の候補。選んで og.png に）
 //
 // 字幕の書体：Dela Gothic One・M PLUS Rounded 1c（SIL Open Font License。npm の @fontsource から）
 // FONT_DIR に node_modules/@fontsource のある場所を渡す（初期値は pv-work/node_modules/@fontsource）
@@ -23,6 +24,7 @@ const FPS = 30;
 const SEED = Number(process.env.PV_SEED || 7);
 // PV_ONLY=hook,end のように場面を選ぶと、その場面だけ撮りなおす（ほかの場面も同じように動かすが撮らない。乱数を固定しているので同じ動きになる）
 const ONLY = process.env.PV_ONLY ? new Set(process.env.PV_ONLY.split(',')) : null;
+const OG = process.env.PV_OG === '1';
 
 // 場面（撮る順）。PV ではこの順ではなく tools/make-pv-mix.py の ORDER の順に並べる
 const CAPTIONS = {
@@ -68,6 +70,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     Math.random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
     localStorage.setItem('km_best', '0');
     localStorage.setItem('km_serial', '0');
+    localStorage.setItem('km_tut', 'done'); // 操作ガイドは出さない
   }, SEED);
   // ゲームを sec 秒進める（1/60 秒ごとに時計を進めて、画面の更新を 1 回）
   // （時計は 1ms 単位なので、16・17・17ms と進めて平均 1/60 秒にする）
@@ -298,6 +301,50 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const drop = () => pe(() => window.__km.drop());
 
+  // ---------- URL を貼ったときのカード画像（1200×630）：満杯の箱を右に、文字を左に ----------
+  async function makeOg() {
+    await page.setViewportSize({ width: 1200, height: 630 });
+    await pe(() => {
+      const g = window.__km.game;
+      g.hand.visible = false; g.fingerGroup.visible = false; g.held.visible = false;
+      window.__pv.caption(null);
+      const st = document.createElement('style');
+      st.textContent = `
+        #pvOg { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
+        #pvOg .shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(20,0,6,0.94) 0%, rgba(20,0,6,0.84) 33%, rgba(20,0,6,0.3) 55%, rgba(20,0,6,0) 68%); }
+        #pvOg .in { position: absolute; left: 62px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+        #pvOg .kick { font: 800 24px 'M PLUS Rounded 1c'; color: #3a0008; background: #ffd23a; padding: 5px 16px 6px; border-radius: 99px; }
+        #pvOg .logo { margin-top: 6px; font: 400 126px/1.2 'Dela Gothic One'; color: #ffd23a; -webkit-text-stroke: 18px #6b0010; paint-order: stroke fill; filter: drop-shadow(0 8px 0 rgba(0,0,0,0.45)); letter-spacing: 0.02em; }
+        #pvOg .sub { margin-top: 4px; font: 400 40px/1.32 'Dela Gothic One'; color: #fff; -webkit-text-stroke: 9px #3a0008; paint-order: stroke fill; }
+        #pvOg .tags { margin-top: 28px; display: flex; gap: 10px; }
+        #pvOg .tags span { font: 800 22px 'M PLUS Rounded 1c'; color: #fff; border: 2px solid rgba(255,255,255,0.6); background: rgba(255,255,255,0.08); padding: 5px 14px 6px; border-radius: 10px; }
+      `;
+      document.head.appendChild(st);
+      const og = document.createElement('div');
+      og.id = 'pvOg';
+      og.innerHTML = '<div class="shade"></div><div class="in"><div class="kick">ドル箱メダル詰めゲーム</div><div class="logo">カチモリ</div><div class="sub">ドル箱に、メダルは<br>何枚詰められる？</div><div class="tags"><span>無料</span><span>登録不要</span><span>スマホ・PC</span></div></div>';
+      document.body.appendChild(og);
+      return document.fonts.load(`126px "Dela Gothic One"`, og.textContent).then(() => document.fonts.load(`800 24px "M PLUS Rounded 1c"`, og.textContent));
+    });
+    // 候補をいくつか撮る（箱は画面の右寄せ：カメラの写す範囲を左へずらす）
+    const cands = [
+      { az: 0.35, el: 0.62, distK: 0.9, target: [0, 4.2, 0], shift: 250 },
+      { az: 0.55, el: 0.78, distK: 0.92, target: [0, 4, 0], shift: 250 },
+      { az: Math.PI / 2 + 0.5, el: 0.85, distK: 0.95, target: [0, 4, 0], shift: 240 },
+      { az: -0.4, el: 0.55, distK: 0.88, target: [0, 4.4, 0], shift: 250 },
+      { az: 0.2, el: 0.45, distK: 0.8, target: [0, 5, 0], shift: 260 },
+    ];
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
+      await pe((sh) => { const cam = window.__km.game.camera; cam.setViewOffset(1200, 630, -sh, 0, 1200, 630); }, c.shift);
+      await cutCamera({ ...c, settle: 2.5 });
+      await pe(() => window.__pv.render());
+      const file = path.join(WORK, `og-${i + 1}.png`);
+      await page.screenshot({ path: file, scale: 'css' });
+      console.log('og', file, JSON.stringify(c));
+    }
+  }
+
   // ================= 1. カチ盛り（空の箱に、立てたメダルの列を並べる） =================
   await pe(() => { const k = window.__km; k.setTilt(90); k.setYaw(0); k.setN(15); k.setBoxTilt(0, 0); });
   {
@@ -429,6 +476,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cutCamera({ az: Math.PI / 2 + 0.5, el: 0.85, distK: 0.72, fit: 15.5, target: [0, 4, 0] });
     await pe(() => { window.__km.game.hand.visible = false; window.__km.game.fingerGroup.visible = false; window.__pv.caption(null); window.__pv.render(); });
     hookBg = 'data:image/jpeg;base64,' + (await page.screenshot({ type: 'jpeg', quality: 90 })).toString('base64');
+  }
+  if (OG) {
+    await makeOg();
+    await browser.close();
+    return;
   }
 
   // ================= 6. こぼれる =================

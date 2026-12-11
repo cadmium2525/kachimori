@@ -8,6 +8,22 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="ドル箱にメダルをひたすら詰める物理シミュレーションゲーム。カチ盛り・木の葉積みで枚数を稼げ。">
 <title>カチモリ - ドル箱メダル詰め</title>
+<link rel="canonical" href="https://cadmium2525.github.io/kachimori/">
+<!-- X・SNS で URL を貼ったときのカード -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="カチモリ">
+<meta property="og:title" content="カチモリ - ドル箱に、メダルは何枚詰められる？">
+<meta property="og:description" content="立てて並べてカチ盛り、最後は指でギュッ。こぼれたら計数機で答え合わせ。無料・登録不要、スマホでも PC でもブラウザですぐ遊べる物理パズル。">
+<meta property="og:url" content="https://cadmium2525.github.io/kachimori/">
+<meta property="og:image" content="https://cadmium2525.github.io/kachimori/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="メダルがぎっしり詰まった赤いドル箱と「カチモリ」の文字">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="カチモリ - ドル箱に、メダルは何枚詰められる？">
+<meta name="twitter:description" content="立てて並べてカチ盛り、最後は指でギュッ。無料・登録不要、ブラウザですぐ遊べる。">
+<meta name="twitter:image" content="https://cadmium2525.github.io/kachimori/og.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -22,9 +38,10 @@
     <canvas id="c"></canvas>
     <div id="hud" class="hidden">
       <div class="hud-left">
+      <div id="hudMode" class="hud-mode hidden"></div>
       <div class="hud-sub">
-        <span>つまみ <b id="pinches">0</b>回</span>
-        <span>補給 <b>∞</b></span>
+        <span>つまみ <b id="pinches">0</b><span id="pinchMax"></span>回</span>
+        <span class="hud-supply">補給 <b>∞</b></span>
         <span>ベスト <b id="best">0</b>枚</span>
       </div>
       </div>
@@ -37,8 +54,15 @@
         </button>
       </div>
     </div>
+    <div id="warnFx"></div>
     <div id="banner"></div>
     <div id="hint"></div>
+    <!-- はじめての 1 箱目の操作ガイド -->
+    <div id="coach" class="hidden" role="status" aria-live="polite">
+      <span class="coach-step"></span>
+      <p class="coach-text"></p>
+      <button class="coach-skip">スキップ</button>
+    </div>
   </div>
 
   <div id="panel" class="hidden">
@@ -86,6 +110,11 @@
     </div>
     <div id="loading">読み込み中…</div>
     <button id="startBtn" class="primary big" disabled>はじめる</button>
+    <button id="dailyBtn" class="daily" disabled>
+      <span class="daily-top">今日のチャレンジ <b id="dailyNo"></b></span>
+      <span id="dailyLabel" class="daily-label"></span>
+      <span id="dailyInfo" class="daily-info"></span>
+    </button>
     <button id="helpBtn" class="ghost">遊び方</button>
     <p class="best-line">ベスト記録 <b id="titleBest">0</b> 枚</p>
   </div>
@@ -119,6 +148,9 @@
       <li>終盤は<b>押し込み</b>：少ない枚数を、少しせまいすき間に置いて長押し。指でギュッと押すと、となりのメダルがずれて入ることがある（指はまわりのメダルの高さまでしか入らない。固すぎる所は入らない）。</li>
       <li>ドル箱はプラスチックなので、長い壁が<b>たわむ</b>。詰めるほど少しふくらみ、壁ぎわで押し込むと押し広げられる（そのぶん入る）。</li>
     </ul>
+    <h3>今日のチャレンジ</h3>
+    <p>毎日 0 時（日本時間）に、その日の箱（ハーフ箱・浅箱・細箱・深箱など）と「しばり」が決まります。全員同じ条件なので、枚数をくらべられます。</p>
+    <button id="tutAgainBtn" class="ghost wide-btn">操作ガイドをもう一度</button>
     <button class="primary closeHelp">わかった</button>
   </div>
 </div>
@@ -129,8 +161,12 @@
     <h2>メニュー</h2>
     <div class="menu-row"><span>効果音</span><button id="sfxToggle" class="toggle"></button></div>
     <div class="menu-row"><span>BGM</span><button id="bgmToggle" class="toggle"></button></div>
+    <div id="vibRow" class="menu-row hidden"><span>振動</span><button id="vibToggle" class="toggle"></button></div>
     <div class="menu-row"><span>ぴったり寄せ（アシスト）</span><button id="snapToggle" class="toggle"></button></div>
-    <div class="menu-row"><span>ドル箱の色</span><div id="boxColors" class="swatches"></div></div>
+    <div class="menu-row"><span>画質</span><button id="qualityBtn" class="pill"></button></div>
+    <div class="menu-row col"><span>ドル箱</span><div id="boxColors" class="swatches"></div></div>
+    <div class="menu-row col"><span>メダル</span><div id="medalColors" class="swatches"></div></div>
+    <div id="lockMsg" class="lock-msg"></div>
     <button id="resumeBtn" class="primary">続ける</button>
     <button id="countNowBtn" class="ghost">ここで計数する</button>
     <button id="menuHelpBtn" class="ghost">遊び方</button>
@@ -141,14 +177,27 @@
 <!-- 結果 -->
 <div id="result" class="overlay hidden">
   <div class="result-box">
+    <div class="result-info">
+    <div id="resultMode" class="result-mode hidden"></div>
     <div class="result-head">計数結果</div>
     <div class="result-count"><span id="resultCount">0</span><small>枚</small></div>
     <div id="resultRank" class="result-rank"></div>
     <div id="resultNew" class="result-new hidden">自己ベスト更新！</div>
+    <div id="resultEval" class="result-eval">
+      <div class="eval-bar"><i class="up"></i><i class="leaf"></i><i class="flat"></i></div>
+      <div class="eval-legend"><span class="up"></span><span class="leaf"></span><span class="flat"></span><span class="above"></span></div>
+      <p class="eval-comment"></p>
+    </div>
+    <div id="resultUnlock" class="result-unlock hidden"></div>
+    </div>
     <img id="scoreImg" alt="スコアカード">
     <div class="result-btns">
-      <button id="shareBtn" class="primary">スコアカードを保存・共有</button>
-      <button id="againBtn" class="ghost">もう一度</button>
+      <button id="postBtn" class="xpost"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.2h1.7L7.4 4.73H5.58L16.67 19.2Z"/></svg>でポスト</button>
+      <button id="shareBtn" class="ghost">スコアカードを保存・共有</button>
+      <div class="btn-row">
+        <button id="againBtn" class="primary">もう一度</button>
+        <button id="toTitleBtn" class="ghost">タイトルへ</button>
+      </div>
     </div>
   </div>
 </div>

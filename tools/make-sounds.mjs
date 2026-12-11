@@ -107,6 +107,26 @@ sfx.oops = { def: { preset: 'hyuu', length: 0.7, space: 0.2 } };
 sfx.click = { wav: true, def: { preset: 'tap', space: 0.05 } };
 sfx.start = { def: { preset: 'kettei', space: 0.2 } };
 sfx.pinpon = { def: { preset: 'pinpon', space: 0.25 } };
+// たわむ壁の「ミシッ」：プラスチックの板がこすれて小さく引っかかる（スティックスリップ）と、板の鳴り
+for (let k = 0; k < 2; k++) sfx[`creak${k}`] = { wav: true, def: { layers: [
+  { src: 'crackle', density: 120 + k * 60, width: 0.3, len: 0.26, filter: { type: 'bp', freq: [[0, 1600 - k * 250], [0.24, 850]], q: 3 }, amp: [[0, 0], [0.015, 1], [0.13, 0.75], [0.26, 0, 'out']], gain: 0 },
+  { src: 'saw', freq: [[0, 118 + k * 26], [0.24, 92 + k * 18]], len: 0.26, filter: { type: 'bp', freq: 1250, q: 5 }, amp: [[0, 0], [0.02, 1], [0.17, 0.45], [0.26, 0, 'out']], gain: -15, vibrato: { rate: 31, depth: 0.35 } },
+  ...plasticHit({ at: 0.012, f: 340 + k * 70, gain: -11 }),
+], fx: [{ type: 'reverb', size: 0.3, decay: 0.3, mix: 0.06 }], normalize: -1, seed: 140 + k } };
+// こぼれそう：山のすそでメダルがすべり出す「ズズッ…ジャラ」
+sfx.slide = { wav: true, def: { layers: [
+  { src: 'noise', len: 0.5, filter: { type: 'bp', freq: [[0, 2400], [0.45, 4300]], q: 1.4 }, amp: [[0, 0], [0.08, 0.55], [0.36, 1], [0.5, 0, 'out']], gain: -9 },
+  { src: 'crackle', density: 260, width: 0.6, len: 0.5, filter: { type: 'bp', freq: 5000, q: 0.8 }, amp: [[0, 0], [0.1, 0.5], [0.38, 1], [0.5, 0, 'out']], gain: -4 },
+  ...jangle({ len: 0.45, count: 10, damp: 0.05, freeRate: 0.1, curve: (u) => Math.max(0.1, u), base: -6 }),
+], normalize: -1, seed: 150 } };
+// 詰まって重くなった箱のトントン（低い「ドッ」）
+sfx.thud = { wav: true, def: { layers: [
+  { src: 'sine', freq: [[0, 118], [0.09, 50]], amp: { a: 0.001, h: 0.012, d: 0.17 }, gain: 0, drive: 4 },
+  { src: 'noise', filter: { type: 'lp', freq: 650 }, amp: { a: 0.0005, d: 0.05 }, gain: -9 },
+  ...plasticHit({ f: 290, gain: -7 }),
+], normalize: -1, seed: 160 } };
+// きせかえが使えるようになった
+sfx.unlock = { def: { preset: 'levelup', space: 0.3 } };
 
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });

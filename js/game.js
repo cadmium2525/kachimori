@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { COIN, BOX, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON, PRESS, FLEX } from './config.js';
+import { COIN, BOX, BOX_TYPES, PHYS, TABLE_Y, TILT_MAX, isMobile, HEAP_SLOPE, TONTON, PRESS, FLEX, boxCapacity } from './config.js';
 import { audio } from './audio.js';
 import { makeCoinGeometry, makeCoinMaterials, makeBoxMesh, makeBoxFlex, makeFingers, makeSupplyHeap, makeCounter } from './models.js';
-import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment } from './textures.js';
+import { makeTableTexture, makeBackgroundTexture, makeHallEnvironment, MEDAL_PALETTES } from './textures.js';
+import { addHallGlow } from './hall.js';
 
 // すき間探しで試すずらし方（ころの向き, 横）[cm]
 const GAP_PROBES = [
@@ -39,7 +40,13 @@ export class Game {
     this.canvas = canvas;
     this.quality = isMobile ? 'low' : 'high';
     this.boxColor = localStorage.getItem('km_boxcolor') || 'red';
+    this.medal = localStorage.getItem('km_medal') || 'silver';
+    if (!MEDAL_PALETTES[this.medal]) this.medal = 'silver';
+    this.boxType = 'normal';
     this.snap = localStorage.getItem('km_snap') !== '0';
+    // 外へ知らせる（main.js が音・振動・画面で出す）
+    this.onCreak = null; // 壁がミシッ（強さ 0〜1）
+    this.onWarn = null; // こぼれそう（山のすそからすべり出したメダルがある）
     this.initRender();
     this.initScene();
     this.initPhysics();
@@ -87,7 +94,10 @@ export class Game {
 
     // テーブル
     const tt = makeTableTexture();
-    const table = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshStandardMaterial({ map: tt, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.5 }));
+    const tableMat = new THREE.MeshStandardMaterial({ map: tt, roughness: 0.55, metalness: 0.0, envMapIntensity: 0.5 });
+    // ホールの台のランプが机に映る色の光（ゆっくり明滅する）
+    this.hall = addHallGlow(tableMat);
+    const table = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), tableMat);
     table.rotation.x = -Math.PI / 2;
     table.position.y = TABLE_Y;
     table.receiveShadow = true;
@@ -95,7 +105,8 @@ export class Game {
 
     // メダル
     this.coinGeo = makeCoinGeometry(isMobile ? 26 : 40);
-    this.coinMats = makeCoinMaterials(isMobile ? 512 : 1024);
+    this.coinTex = isMobile ? 512 : 1024;
+    this.coinMats = makeCoinMaterials(this.coinTex, this.medal);
 
     // ドル箱
     this.boxGroup = new THREE.Group();
@@ -146,13 +157,55 @@ export class Game {
     return m;
   }
 
-  setBoxColor(key) {
+  setBoxColor(key, save = true) {
     this.boxColor = key;
-    localStorage.setItem('km_boxcolor', key);
+    if (save) localStorage.setItem('km_boxcolor', key);
     this.boxGroup.remove(this.boxMesh);
     this.boxMesh.geometry.dispose();
+    this.boxMesh.material.dispose();
     this.boxMesh = makeBoxMesh(key, this.boxFlex);
     this.boxGroup.add(this.boxMesh);
+  }
+
+  /** メダルの色（銀・金…）を変える。すべてのメダルが同じ材質の配列を使っているので、中身を入れ替える */
+  setMedal(key) {
+    if (!MEDAL_PALETTES[key]) return;
+    this.medal = key;
+    localStorage.setItem('km_medal', key);
+    const next = makeCoinMaterials(this.coinTex, key);
+    this.coinMats.forEach((m, i) => {
+      for (const t of ['map', 'normalMap', 'roughnessMap']) if (m[t]) m[t].dispose();
+      m.dispose();
+      this.coinMats[i] = next[i];
+    });
+  }
+
+  /**
+   * 箱の種類（大きさ）を変える。メダルがないとき（reset の後）に呼ぶ。
+   * 物理の箱と壁の板を作り直し、見た目の箱も作り直す。
+   */
+  setBoxType(key) {
+    const t = BOX_TYPES[key] || BOX_TYPES.normal;
+    if (this.boxType === key) return;
+    this.boxType = BOX_TYPES[key] ? key : 'normal';
+    const w = this.world;
+    for (const h of this.boxHandles) {
+      const c = w.getCollider(h);
+      if (c && c.parent() && c.parent().handle === this.boxBody.handle) w.removeCollider(c, false);
+    }
+    for (const p of this.panels) w.removeRigidBody(p.body);
+    this.boxHandles.clear();
+    Object.assign(BOX, { inL: t.inL, inW: t.inW, botL: t.botL, botW: t.botW, depth: t.depth });
+    this.buildBoxColliders();
+    this.resetPanels();
+    this.setBoxColor(this.boxColor, false);
+    this._gapCache = null;
+    this._narrowCache = null;
+  }
+
+  /** この箱にだいたい何枚入るか */
+  get capacity() {
+    return boxCapacity(BOX);
   }
 
   resize(w, h) {
@@ -410,6 +463,10 @@ export class Game {
     this.counter.receiptPivot.visible = false;
     this.counter.receiptPivot.scale.y = 0.001;
     this.slowmo = 1;
+    this.stats = { tonton: 0, press: 0 };
+    this.creakTop = 0;
+    this.creakCool = 0;
+    this.warnCool = 0;
   }
 
   /* ================= ドル箱の姿勢 ================= */
@@ -915,6 +972,7 @@ export class Game {
     // 指先で押さえているので、押しているメダルは傾いて倒れにくい
     for (const c of coins) c.body.setAngularDamping(PRESS.hold);
     this.press = { coins, floors, t: 0, sunk: 0 };
+    this.stats.press++;
     return true;
   }
 
@@ -992,8 +1050,12 @@ export class Game {
    * 箱が傾いていれば低い方へ寄り、平らならすき間に落ち着く。
    */
   tonton() {
-    if (this.boxBump > 0) return;
+    if (this.boxBump > 0) return false;
     this.boxBump = 0.45;
+    this.stats.tonton++;
+    // 詰まっているほど箱は重い：跳ねは小さく、音は低く鈍くなる
+    const fill = Math.min(1.2, this.inBox / this.capacity);
+    this.bumpScale = 1 - 0.55 * Math.min(1, fill);
     const cap = Math.max(0, TONTON.max - this.dyn.length);
     for (const c of this.surfaceCoins(cap)) this.unfreeze(c);
     const m = this.coinMass;
@@ -1004,7 +1066,12 @@ export class Game {
       c.slipT = TONTON.slipTime;
       c.still = 0;
     }
-    audio.play('tonton', { gain: 0.9 });
+    audio.play('tonton', { gain: 0.8 + 0.25 * fill, rate: 1.04 - 0.22 * Math.min(1, fill) });
+    if (fill > 0.15) {
+      audio.play('thud', { gain: 0.25 + 0.75 * Math.min(1, fill), rate: 1.05 - 0.15 * fill });
+      audio.play('thud', { gain: 0.2 + 0.6 * Math.min(1, fill), rate: 1 - 0.15 * fill, delay: 0.16 });
+    }
+    return true;
   }
 
   /**
@@ -1137,6 +1204,8 @@ export class Game {
     const dyn = this.dyn;
     const B = BOX;
     let spilledNow = null;
+    let looseNow = null;
+    this.warnCool -= dt;
     const canFreeze = allowFreeze && this.boxBody.bodyType() === this.R.RigidBodyType.Fixed && this.boxBump <= 0 && !this.press;
     const toFreeze = [];
     for (let i = 0; i < dyn.length; i++) {
@@ -1157,6 +1226,7 @@ export class Game {
         // ふちより上：山のすそより外にはみ出したメダルは支えがなく、外へすべり落ちる
         const loose = this.unsupportedDir(_v, _d);
         c.loose = loose;
+        if (loose && c.age > 0.25 && c.speed > 1.5) looseNow = c;
         if (loose) {
           const k = this.coinMass * PHYS.gravity * 0.45 * dt;
           _d.applyQuaternion(this.boxQuat);
@@ -1187,6 +1257,11 @@ export class Game {
     this.dynMesh.instanceMatrix.needsUpdate = true;
     for (const c of toFreeze) this.freeze(c);
     this.sleepPanels();
+    // こぼれそう：山のすそからすべり出したメダルがある（こぼれる少し前）
+    if (looseNow && !spilledNow && this.warnCool <= 0 && allowFreeze) {
+      this.warnCool = 1.6;
+      if (this.onWarn) this.onWarn(looseNow);
+    }
     // 固定で並びが変わったので書き直す
     if (toFreeze.length) {
       for (let i = 0; i < dyn.length; i++) {
@@ -1205,14 +1280,28 @@ export class Game {
     if (this.boxBump > 0) {
       this.boxBump -= dt;
       const t = 0.45 - this.boxBump;
-      bump = Math.max(0, Math.sin(t * Math.PI * 9)) * 0.22 * Math.exp(-t * 4);
+      bump = Math.max(0, Math.sin(t * Math.PI * 9)) * 0.22 * (this.bumpScale ?? 1) * Math.exp(-t * 4);
     }
     this.boxGroup.position.copy(this.boxPos);
     this.boxGroup.position.y += bump;
     this.boxGroup.quaternion.copy(this.boxQuat);
     // 壁のたわみ（見た目）
     const f = this.boxFlex.uFlex.value;
-    this.panels.forEach((p, i) => { f[i] = Math.max(0, this.panelAngle(p)); });
+    let top = 0, at = 0;
+    this.panels.forEach((p, i) => {
+      f[i] = Math.max(0, this.panelAngle(p));
+      if (f[i] * BOX.depth > top) { top = f[i] * BOX.depth; at = p.xc * p.side; }
+    });
+    // ミシッ：壁のてっぺんが前より 0.4mm 以上外へ開いたら鳴る（戻るときは鳴らさず、基準だけゆっくり下げる）
+    this.creakCool -= dt;
+    if (top > this.creakTop + 0.04 && top > 0.07 && this.creakCool <= 0) {
+      const k = Math.min(1, 0.35 + (top - this.creakTop) * 6);
+      this.creakTop = top;
+      this.creakCool = 0.3;
+      if (this.onCreak) this.onCreak(k, at);
+    } else if (top < this.creakTop) {
+      this.creakTop = Math.max(top, this.creakTop - dt * 0.05);
+    }
   }
 
   get inBox() {
@@ -1243,6 +1332,7 @@ export class Game {
   }
 
   render() {
+    this.hall.update(performance.now() / 1000);
     this.renderer.render(this.scene, this.camera);
   }
 }

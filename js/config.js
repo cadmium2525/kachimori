@@ -28,6 +28,20 @@ export const BOX = {
 };
 BOX.bottomY = -(BOX.floor + BOX.foot); // 箱の一番下（テーブル面）
 
+// 箱の種類（デイリーチャレンジで日替わり）。内寸だけが変わる（底板・脚・つばは同じ）
+export const BOX_TYPES = {
+  normal: { label: 'ドル箱', inL: 26.0, inW: 13.0, botL: 24.8, botW: 11.8, depth: 6.5 },
+  half: { label: 'ハーフ箱', inL: 13.6, inW: 13.0, botL: 12.4, botW: 11.8, depth: 6.5 },
+  shallow: { label: '浅箱', inL: 26.0, inW: 13.0, botL: 25.0, botW: 12.0, depth: 4.5 },
+  narrow: { label: '細箱', inL: 26.0, inW: 9.6, botL: 24.8, botW: 8.6, depth: 6.5 },
+  deep: { label: '深箱', inL: 19.0, inW: 12.0, botL: 17.6, botW: 10.6, depth: 8.6 },
+};
+/** 箱にだいたい何枚入るか（ふちまでの容積をメダルの体積で割り、詰まり具合 0.62 をかける）。評価・称号の目安 */
+export function boxCapacity(t = BOX) {
+  const vol = ((t.inL + t.botL) / 2) * ((t.inW + t.botW) / 2) * t.depth;
+  return (vol * 0.62) / (Math.PI * COIN.R * COIN.R * COIN.HT * 2);
+}
+
 export const TABLE_Y = BOX.bottomY;
 
 export const PHYS = {
@@ -78,6 +92,17 @@ export const RANKS = [
   { min: 1600, title: 'カチ盛り名人', star: 5 },
   { min: 2000, title: '伝説の箱職人', star: 6 },
 ];
+
+// 公開している場所（X のカード・共有する文に入れる）
+export const SITE_URL = 'https://cadmium2525.github.io/kachimori/';
+// デイリーチャレンジの #1 の日（日本時間）
+export const DAILY_EPOCH = '2026-12-11';
+
+// 自己ベスト（フリープレイ）で使えるようになる見た目。streak はデイリーを続けて遊んだ日数
+export const UNLOCK = {
+  box: { red: 0, blue: 0, black: 0, yellow: 300, green: 600, pink: 900, white: 1200, clear: 1600, gold: 2000 },
+  medal: { silver: 0, bronze: 600, gold: 1200, gunmetal: 1600, rose: { streak: 3 } },
+};
 
 export const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 export const isMobile = isTouch && Math.min(screen.width, screen.height) < 820;

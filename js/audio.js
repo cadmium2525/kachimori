@@ -17,6 +17,10 @@ const FILES = {
   click: ['click.wav'],
   start: ['start.mp3'],
   pinpon: ['pinpon.mp3'],
+  creak: ['creak0.wav', 'creak1.wav'],
+  slide: ['slide.wav'],
+  thud: ['thud.wav'],
+  unlock: ['unlock.mp3'],
   bgm: ['bgm.mp3'],
 };
 

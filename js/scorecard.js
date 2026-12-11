@@ -9,8 +9,8 @@ const loadImage = (src) => new Promise((res) => {
   im.src = src;
 });
 
-export async function makeScoreCard({ count, snapshot, rank, pinches, seconds, best, isBest, serial }) {
-  const W = 1080, H = 1720;
+export async function makeScoreCard({ count, snapshot, rank, pinches, seconds, best, isBest, serial, stats = null, modeLabel = '', bestLabel = '自己ベスト' }) {
+  const W = 1080, H = 1720 + (stats && stats.n ? 170 : 0) + (modeLabel ? 56 : 0);
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
@@ -54,6 +54,19 @@ export async function makeScoreCard({ count, snapshot, rank, pinches, seconds, b
   y += 50;
   g.font = `700 30px ${FONT}`;
   g.fillText('メダル計数票', cx, y);
+  if (modeLabel) {
+    y += 52;
+    g.font = `800 30px ${FONT}`;
+    const w = g.measureText(modeLabel).width + 40;
+    g.fillStyle = '#b3121a';
+    g.beginPath();
+    if (g.roundRect) g.roundRect(cx - w / 2, y - 34, w, 46, 23);
+    else g.rect(cx - w / 2, y - 34, w, 46);
+    g.fill();
+    g.fillStyle = '#fff';
+    g.fillText(modeLabel, cx, y);
+    g.fillStyle = ink;
+  }
   y += 30;
   const dash = (yy) => {
     g.save();
@@ -130,10 +143,48 @@ export async function makeScoreCard({ count, snapshot, rank, pinches, seconds, b
   row('1回あたり', `${pinches ? (count / pinches).toFixed(1) : '0.0'} 枚`);
   const mm = Math.floor(seconds / 60), ss = Math.floor(seconds % 60);
   row('プレイ時間', `${mm}分${pad(ss)}秒`);
-  row('自己ベスト', `${best.toLocaleString('ja-JP')} 枚${isBest ? '（更新！）' : ''}`);
+  row(bestLabel, `${best.toLocaleString('ja-JP')} 枚${isBest ? '（更新！）' : ''}`);
   y += 4;
   dash(y);
   y += 30;
+  // 詰め方：立て・木の葉・平置きの割合
+  if (stats && stats.n) {
+    y += 20;
+    g.textAlign = 'left';
+    g.font = `700 30px ${FONT}`;
+    g.fillText('詰め方', px + 50, y);
+    g.textAlign = 'right';
+    g.font = `500 26px ${FONT}`;
+    g.fillText(`ふちより上 ${stats.above.toLocaleString('ja-JP')} 枚`, px + pw - 50, y);
+    y += 22;
+    const bx0 = px + 50, bw0 = pw - 100;
+    let x0 = bx0;
+    const parts = [['立て', stats.upPct, '#e0a400'], ['木の葉', stats.leafPct, '#3aa866'], ['平置き', stats.flatPct, '#4f78d8']];
+    for (const [, v, col] of parts) {
+      const w = (bw0 * v) / 100;
+      g.fillStyle = col;
+      g.fillRect(x0, y, w, 26);
+      x0 += w;
+    }
+    g.strokeStyle = ink;
+    g.lineWidth = 2;
+    g.strokeRect(bx0, y, bw0, 26);
+    y += 62;
+    g.font = `700 28px ${FONT}`;
+    let lx = bx0;
+    g.textAlign = 'left';
+    for (const [name, v, col] of parts) {
+      g.fillStyle = col;
+      g.fillRect(lx, y - 20, 20, 20);
+      g.fillStyle = ink;
+      const t = `${name} ${v}%`;
+      g.fillText(t, lx + 28, y);
+      lx += 28 + g.measureText(t).width + 34;
+    }
+    y += 34;
+    dash(y);
+    y += 30;
+  }
 
   // バーコード（飾り）
   const bw = 520, bx = cx - bw / 2;
