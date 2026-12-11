@@ -315,24 +315,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         #pvOg .in { position: absolute; left: 62px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
         #pvOg .kick { font: 800 24px 'M PLUS Rounded 1c'; color: #3a0008; background: #ffd23a; padding: 5px 16px 6px; border-radius: 99px; }
         #pvOg .logo { margin-top: 6px; font: 400 126px/1.2 'Dela Gothic One'; color: #ffd23a; -webkit-text-stroke: 18px #6b0010; paint-order: stroke fill; filter: drop-shadow(0 8px 0 rgba(0,0,0,0.45)); letter-spacing: 0.02em; }
-        #pvOg .sub { margin-top: 4px; font: 400 40px/1.32 'Dela Gothic One'; color: #fff; -webkit-text-stroke: 9px #3a0008; paint-order: stroke fill; }
+        #pvOg .catch { margin-top: 4px; font: 400 40px/1.32 'Dela Gothic One'; color: #fff; -webkit-text-stroke: 9px #3a0008; paint-order: stroke fill; }
         #pvOg .tags { margin-top: 28px; display: flex; gap: 10px; }
         #pvOg .tags span { font: 800 22px 'M PLUS Rounded 1c'; color: #fff; border: 2px solid rgba(255,255,255,0.6); background: rgba(255,255,255,0.08); padding: 5px 14px 6px; border-radius: 10px; }
       `;
       document.head.appendChild(st);
       const og = document.createElement('div');
       og.id = 'pvOg';
-      og.innerHTML = '<div class="shade"></div><div class="in"><div class="kick">ドル箱メダル詰めゲーム</div><div class="logo">カチモリ</div><div class="sub">ドル箱に、メダルは<br>何枚詰められる？</div><div class="tags"><span>無料</span><span>登録不要</span><span>スマホ・PC</span></div></div>';
+      og.innerHTML = '<div class="shade"></div><div class="in"><div class="kick">ドル箱メダル詰めゲーム</div><div class="logo">カチモリ</div><div class="catch">ドル箱に、メダルは<br>何枚詰められる？</div><div class="tags"><span>無料</span><span>登録不要</span><span>スマホ・PC</span></div></div>';
       document.body.appendChild(og);
       return document.fonts.load(`126px "Dela Gothic One"`, og.textContent).then(() => document.fonts.load(`800 24px "M PLUS Rounded 1c"`, og.textContent));
     });
     // 候補をいくつか撮る（箱は画面の右寄せ：カメラの写す範囲を左へずらす）
     const cands = [
       { az: 0.35, el: 0.62, distK: 0.9, target: [0, 4.2, 0], shift: 250 },
+      { az: 0.35, el: 0.62, distK: 0.96, target: [0, 4.2, 0], shift: 275 },
       { az: 0.55, el: 0.78, distK: 0.92, target: [0, 4, 0], shift: 250 },
-      { az: Math.PI / 2 + 0.5, el: 0.85, distK: 0.95, target: [0, 4, 0], shift: 240 },
       { az: -0.4, el: 0.55, distK: 0.88, target: [0, 4.4, 0], shift: 250 },
-      { az: 0.2, el: 0.45, distK: 0.8, target: [0, 5, 0], shift: 260 },
     ];
     for (let i = 0; i < cands.length; i++) {
       const c = cands[i];

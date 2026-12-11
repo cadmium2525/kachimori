@@ -127,6 +127,13 @@ sfx.thud = { wav: true, def: { layers: [
 ], normalize: -1, seed: 160 } };
 // きせかえが使えるようになった
 sfx.unlock = { def: { preset: 'levelup', space: 0.3 } };
+// 危ない所を狙った（つまんだメダルが赤くなった）：小さく「ピピッ」
+sfx.danger = { wav: true, def: { layers: [
+  { src: 'sine', freq: 1318, amp: { a: 0.002, h: 0.03, d: 0.05 }, gain: -3 },
+  { src: 'sine', freq: 2636, amp: { a: 0.001, h: 0.01, d: 0.03 }, gain: -18 },
+  { at: 0.1, src: 'sine', freq: 1046, amp: { a: 0.002, h: 0.035, d: 0.08 }, gain: -3 },
+  { at: 0.1, src: 'sine', freq: 2092, amp: { a: 0.001, h: 0.01, d: 0.04 }, gain: -18 },
+], normalize: -3, loudCap: -20, seed: 170 } };
 
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });

@@ -21,6 +21,7 @@ const FILES = {
   slide: ['slide.wav'],
   thud: ['thud.wav'],
   unlock: ['unlock.mp3'],
+  danger: ['danger.wav'],
   bgm: ['bgm.mp3'],
 };
 

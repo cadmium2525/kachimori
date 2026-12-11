@@ -370,6 +370,7 @@ window.addEventListener('keydown', (e) => {
 /* ================= 画面の切り替え ================= */
 let hintTimer = 0;
 let unsafeHintAt = -1e9;
+let wasUnsafe = false, dangerAt = -1e9;
 let pressHintAt = -1e9, pressHints = 0;
 function showHint(text, ms = 3500) {
   ui.hint.textContent = text;
@@ -790,6 +791,15 @@ function frame(now) {
       pressHints++;
       showHint(isTouch ? 'すき間が少しせまい所は「置く」を長押しすると、指でギュッと押し込めます' : 'すき間が少しせまい所は、クリックかスペースを長押しすると、指でギュッと押し込めます', 4500);
     }
+    // こぼれそう（置く前）：危ない所を狙った瞬間に、小さく鳴らして震わせる
+    // （置いてからすべり出しても、こぼれるまで 0.2 秒ほどしかなく間に合わないので、狙った時点で知らせる）
+    const unsafeNow = state === 'play' && game.held.unsafe && !pressing;
+    if (unsafeNow && !wasUnsafe && performance.now() - dangerAt > 900) {
+      dangerAt = performance.now();
+      audio.play('danger', { gain: 0.6 });
+      haptics.buzz(15);
+    }
+    wasUnsafe = unsafeNow;
     // ふちより上で、山のすそからはみ出す所を狙っているとき（つまんだメダルが赤くなる）
     if (state === 'play' && !tutorial.active && game.held.unsafe && performance.now() - unsafeHintAt > 20000) {
       unsafeHintAt = performance.now();

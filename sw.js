@@ -63,6 +63,7 @@ const PRECACHE = [
   'assets/audio/tock2.wav',
   'assets/audio/tonton.mp3',
   'assets/audio/unlock.mp3',
+  'assets/audio/danger.wav',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
